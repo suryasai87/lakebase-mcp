@@ -757,7 +757,7 @@ lakebase-mcp/
 ├── eval/
 │   └── evaluation.xml       # 10 evaluation Q&A pairs
 ├── app.yaml                 # Databricks App configuration (MCP server)
-├── pyproject.toml           # Project metadata (v0.6.0)
+├── pyproject.toml           # Project metadata (v0.6.1)
 ├── requirements.txt         # Pip-compatible requirements (includes sqlglot for SQL governance)
 └── TESTING_SCENARIOS.md     # Comprehensive test scenarios for all 58 tools
 ```
@@ -913,6 +913,8 @@ The following gaps were identified comparing the MCP implementation against the 
 | GAP-19 | MEDIUM | `pyyaml` missing from `requirements.txt` — on Databricks Apps a YAML governance file was silently ignored | **Fixed in v0.6.0** |
 | GAP-20 | MEDIUM | No Postgres-side query tuning tools | **Added in v0.6.0** (PR #2) — slow queries, index usage, table scan stats (primary compute, counter window reported) |
 | GAP-21 | HIGH | REST-backed tools (projects, branches, compute, endpoints, syncs, synced tables, credentials, Data API config) call `/api/2.0/lakebase/projects/…`. The Databricks SDK exposes Lakebase Autoscaling under `/api/2.0/postgres/…` and has no `/api/2.0/lakebase/` routes | **Open** — to be verified against a live workspace; new REST tools must use the SDK's `w.postgres` API |
+| GAP-22 | CRITICAL | HTTP transport answered only `/health`: the MCP app was mounted inside a wrapper (`/mcp` → 404, `/mcp/mcp` → 500 "Task group is not initialized") and `app_lifespan()` had the wrong signature, crashing every MCP session | **Fixed in v0.6.1** — FastMCP routes served directly, session manager and Lakebase pool started once at app startup; regression test `tests/test_unit/test_http_app.py` |
+| GAP-23 | HIGH | `mcp>=1.9.0` was unpinned — fresh installs (e.g. Databricks Apps) resolve mcp 2.x, which removed `mcp.server.fastmcp`, so the server failed to start | **Fixed in v0.6.1** — `mcp>=1.9.0,<2`; also binds `DATABRICKS_APP_PORT` when set |
 
 ### Behavior changes in v0.6.0
 

@@ -67,12 +67,18 @@ class LakebasePool:
             await self._replica_pool.open()
             logger.info("Lakebase replica connection pool initialized")
 
+    @property
+    def initialized(self) -> bool:
+        return self._primary_pool is not None
+
     async def close(self):
         if self._primary_pool:
             await self._primary_pool.close()
+            self._primary_pool = None
             logger.info("Lakebase primary pool closed")
         if self._replica_pool:
             await self._replica_pool.close()
+            self._replica_pool = None
             logger.info("Lakebase replica pool closed")
 
     async def _acquire_connection(

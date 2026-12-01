@@ -1,10 +1,10 @@
 [project]
 name = "lakebase-mcp"
-version = "0.6.0"
+version = "0.6.1"
 description = "Databricks Lakebase MCP Server for AI Agents — Autoscaling-Aware + Data API + Observability + Query Optimization"
 requires-python = ">=3.11"
 dependencies = [
-    "mcp>=1.9.0",
+    "mcp>=1.9.0,<2",
     "psycopg[binary]>=3.2.0",
     "psycopg-pool>=3.2.0",
     "pydantic>=2.0.0",

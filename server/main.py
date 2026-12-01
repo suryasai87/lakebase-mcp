@@ -9,7 +9,6 @@ import logging
 from contextlib import asynccontextmanager
 from mcp.server.fastmcp import FastMCP
 from starlette.responses import JSONResponse
-from starlette.routing import Route
 from server.config import config
 from server.db import pool
 from server.governance.policy import build_governance_policy
@@ -48,8 +47,16 @@ def _build_conninfo(host: str, port: int) -> str:
 
 
 @asynccontextmanager
-async def app_lifespan():
-    """Initialize and tear down resources."""
+async def pool_lifespan():
+    """Open the Lakebase pool for the duration of the block.
+
+    No-op if the pool is already open, so the HTTP app can open it once at
+    startup while the per-session MCP lifespan reuses it.
+    """
+    if pool.initialized:
+        yield
+        return
+
     if config.lakebase_host:
         primary_conninfo = _build_conninfo(config.lakebase_host, config.lakebase_port)
         replica_conninfo = None
@@ -69,16 +76,29 @@ async def app_lifespan():
             "compute/schema tools available, query tools will fail until configured)"
         )
 
-    yield {"pool": pool}
-
     try:
-        await pool.close()
-    except Exception:
-        pass
-    logger.info("Lakebase MCP Server stopped")
+        yield
+    finally:
+        try:
+            await pool.close()
+        except Exception:
+            pass
+        logger.info("Lakebase MCP Server stopped")
 
 
-_port = int(os.environ.get("APP_PORT", "8000"))
+@asynccontextmanager
+async def app_lifespan(_server: FastMCP):
+    """MCP server lifespan. FastMCP calls it with the server instance.
+
+    With stateless HTTP it runs per request, so it reuses the pool opened by
+    build_http_app(); for stdio it opens the pool for the session.
+    """
+    async with pool_lifespan():
+        yield {"pool": pool}
+
+
+# Databricks Apps injects DATABRICKS_APP_PORT; APP_PORT is kept for local runs.
+_port = int(os.environ.get("DATABRICKS_APP_PORT") or os.environ.get("APP_PORT", "8000"))
 
 mcp = FastMCP(
     "lakebase_mcp",
@@ -177,19 +197,48 @@ _apply_tool_governance(mcp)
 # Health endpoint — Databricks Apps proxy checks this to confirm the app is up.
 # Without a 200 response on /, the proxy returns 502 "App Not Available".
 # ---------------------------------------------------------------------------
-_port = int(os.environ.get("APP_PORT", "8000"))
-
-
+@mcp.custom_route("/", methods=["GET"])
+@mcp.custom_route("/health", methods=["GET"])
 async def _health(request):
     return JSONResponse({"status": "ok", "service": "lakebase-mcp"})
+
+
+def build_http_app():
+    """Starlette app serving the MCP endpoint at /mcp plus the health routes.
+
+    Reuses FastMCP's routes and starts its streamable-HTTP session manager in
+    the app lifespan; mounting the MCP app inside another Starlette app skipped
+    that (500 "Task group is not initialized") and doubled the path to /mcp/mcp.
+    The Lakebase pool is opened once here rather than per stateless request.
+    """
+    from starlette.applications import Starlette
+    from starlette.middleware import Middleware
+    from starlette.middleware.cors import CORSMiddleware
+
+    mcp_app = mcp.streamable_http_app()
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        async with pool_lifespan(), mcp.session_manager.run():
+            yield
+
+    return Starlette(
+        routes=mcp_app.routes,
+        middleware=[
+            Middleware(
+                CORSMiddleware,
+                allow_origins=["*"],
+                allow_methods=["*"],
+                allow_headers=["*"],
+            ),
+        ],
+        lifespan=lifespan,
+    )
 
 
 def main():
     import argparse
     import uvicorn
-    from starlette.applications import Starlette
-    from starlette.middleware import Middleware
-    from starlette.middleware.cors import CORSMiddleware as StarletteCORS
 
     parser = argparse.ArgumentParser(description="Lakebase MCP Server")
     parser.add_argument(
@@ -204,34 +253,7 @@ def main():
         mcp.run(transport="stdio")
         return
 
-    # For HTTP transport: build a Starlette app that includes health routes
-    # alongside the MCP streamable-http endpoint.
-    try:
-        mcp_app = mcp.streamable_http_app()
-    except AttributeError:
-        # Fallback for older FastMCP versions: run directly
-        logger.warning("FastMCP.streamable_http_app() not available, using mcp.run()")
-        mcp.run(transport="streamable-http")
-        return
-
-    app = Starlette(
-        routes=[
-            Route("/", _health),
-            Route("/health", _health),
-        ],
-        middleware=[
-            Middleware(
-                StarletteCORS,
-                allow_origins=["*"],
-                allow_methods=["*"],
-                allow_headers=["*"],
-            ),
-        ],
-    )
-    # Mount the MCP app at /mcp (FastMCP's default path)
-    app.mount("/mcp", mcp_app)
-
-    uvicorn.run(app, host="0.0.0.0", port=_port)
+    uvicorn.run(build_http_app(), host="0.0.0.0", port=_port)
 
 
 if __name__ == "__main__":
