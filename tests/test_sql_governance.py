@@ -521,3 +521,63 @@ class TestEdgeCases:
         sql = "INSERT INTO users (name) VALUES ('test') RETURNING *"
         types = gov.classify(sql)
         assert types == [SQLStatementType.INSERT]
+
+
+# ── Stacked-Statement / Hidden-Write Bypasses ─────────────────────────
+
+class TestStackedStatementBypass:
+    """Payloads that escaped read_only governance before v0.6.0.
+
+    A stacked COMMIT ends the READ ONLY transaction; DO blocks and
+    transaction control were silently dropped from classification, and
+    data-modifying CTEs were classified as plain SELECT.
+    """
+
+    STACKED = [
+        "SELECT 1; COMMIT; DO $$ BEGIN EXECUTE 'DROP TABLE victim'; END $$",
+        "SELECT 1; COMMIT; WITH d AS (DELETE FROM victim RETURNING *) SELECT * FROM d",
+        "SELECT 1; COMMIT; DROP TABLE victim",
+        "SELECT 1; END; DROP TABLE victim",
+        "SELECT 1; DROP TABLE victim; SELECT (1",  # unparseable -> fallback split
+    ]
+
+    @pytest.mark.parametrize("sql", STACKED)
+    def test_read_only_denies_stacked(self, read_only_governor, sql):
+        assert read_only_governor.check(sql).allowed is False
+
+    @pytest.mark.parametrize("sql", STACKED)
+    def test_stacked_is_write(self, read_only_governor, sql):
+        assert read_only_governor.is_write(sql) is True
+
+    def test_statements_marks_unclassifiable(self, read_only_governor):
+        sql = "SELECT 1; COMMIT; DO $$ BEGIN EXECUTE 'DROP TABLE victim'; END $$"
+        assert read_only_governor.statements(sql) == [SQLStatementType.SELECT, None, None]
+
+    def test_unparseable_stacked_statements_are_split(self, read_only_governor):
+        assert read_only_governor.statements("SELECT 1; DROP TABLE victim; SELECT (1") == [
+            SQLStatementType.SELECT, SQLStatementType.DROP, SQLStatementType.SELECT,
+        ]
+
+    def test_transaction_control_denied_even_for_admin(self, admin_governor):
+        result = admin_governor.check("BEGIN; INSERT INTO t VALUES (1); COMMIT")
+        assert result.allowed is False
+        assert "transaction control" in result.error_message.lower()
+
+    def test_writable_cte_classified_as_delete(self, read_only_governor):
+        sql = "WITH d AS (DELETE FROM victim RETURNING *) SELECT * FROM d"
+        assert read_only_governor.classify(sql) == [SQLStatementType.SELECT, SQLStatementType.DELETE]
+        assert read_only_governor.check(sql).allowed is False
+
+    def test_writable_cte_under_insert_needs_delete(self, analyst_governor):
+        """analyst allows INSERT but not DELETE — a DELETE CTE must not ride along."""
+        sql = "WITH d AS (DELETE FROM victim RETURNING *) INSERT INTO archive SELECT * FROM d"
+        result = analyst_governor.check(sql)
+        assert result.allowed is False
+        assert "delete" in result.error_message.lower()
+
+    def test_select_into_is_create(self, read_only_governor):
+        assert SQLStatementType.CREATE in read_only_governor.classify("SELECT * INTO stolen FROM victim")
+        assert read_only_governor.check("SELECT * INTO stolen FROM victim").allowed is False
+
+    def test_single_statement_with_trailing_semicolon(self, read_only_governor):
+        assert read_only_governor.statements("SELECT 1;") == [SQLStatementType.SELECT]

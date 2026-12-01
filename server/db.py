@@ -200,7 +200,10 @@ class LakebasePool:
                 async with conn.transaction():
                     await conn.execute("SET TRANSACTION READ ONLY")
                     async with conn.cursor() as cur:
-                        await cur.execute(tagged_sql, params)
+                        # prepare=True forces the extended query protocol, so the
+                        # server rejects stacked statements ("; COMMIT; ...") that
+                        # would otherwise escape the READ ONLY transaction.
+                        await cur.execute(tagged_sql, params, prepare=True)
                         if cur.description:
                             rows = await cur.fetchmany(effective_max)
                             row_count = len(rows)

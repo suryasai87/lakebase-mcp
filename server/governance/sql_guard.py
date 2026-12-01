@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.tokens import TokenType
 
 logger = logging.getLogger(__name__)
 
@@ -116,44 +117,119 @@ class SQLGovernor:
     def allowed_types(self) -> set[SQLStatementType]:
         return self._allowed.copy()
 
+    def statements(self, sql: str) -> list[Optional[SQLStatementType]]:
+        """Classify each statement in a SQL string, one entry per statement.
+
+        ``None`` marks a statement that could not be classified (transaction
+        control such as BEGIN/COMMIT, DO blocks, VACUUM, ...). Use this to
+        count statements; ``check()`` denies any SQL containing a ``None``.
+        """
+        return [top for top, _ in self._analyze(sql)]
+
     def classify(self, sql: str) -> list[SQLStatementType]:
         """Classify a SQL string into statement types.
 
-        Handles multi-statement SQL (semicolon-separated).
+        Handles multi-statement SQL (semicolon-separated) and data-modifying
+        CTEs (``WITH d AS (DELETE ...) SELECT`` yields SELECT and DELETE).
+        Unclassifiable statements are omitted; see ``statements()``.
         Uses postgres dialect for accurate Lakebase parsing.
         """
+        return self._flatten(self._analyze(sql))
+
+    @staticmethod
+    def _flatten(analysis) -> list[SQLStatementType]:
         types: list[SQLStatementType] = []
+        for top, nested in analysis:
+            if top:
+                types.append(top)
+            types.extend(nested)
+        return types
+
+    def _analyze(
+        self, sql: str
+    ) -> list[tuple[Optional[SQLStatementType], list[SQLStatementType]]]:
+        """Return (statement type, nested write types) for each statement."""
         try:
             statements = sqlglot.parse(sql, dialect="postgres")
-            for stmt in statements:
-                if stmt is None:
-                    continue
-                stmt_type = self._classify_expression(stmt)
-                if stmt_type:
-                    types.append(stmt_type)
-                else:
-                    # Try regex fallback for this individual statement
-                    stmt_sql = stmt.sql(dialect="postgres")
-                    fallback = self._regex_fallback(stmt_sql)
-                    if fallback:
-                        types.append(fallback)
         except sqlglot.errors.ParseError:
-            # Full fallback: use regex for unparseable SQL
-            stmt_type = self._regex_fallback(sql)
-            if stmt_type:
-                types.append(stmt_type)
-            else:
-                logger.warning(f"Could not parse SQL, will deny: {sql[:100]}")
+            return [(t, []) for t in self._fallback_statements(sql)]
+
+        result = []
+        for stmt in statements:
+            if stmt is None:
+                continue
+            stmt_type = self._classify_expression(stmt)
+            if not stmt_type:
+                # Try regex fallback for this individual statement
+                stmt_type = self._regex_fallback(stmt.sql(dialect="postgres"))
+            result.append((stmt_type, self._nested_writes(stmt, stmt_type)))
+        return result
+
+    def _nested_writes(
+        self, node: exp.Expression, top: Optional[SQLStatementType]
+    ) -> list[SQLStatementType]:
+        """Write operations hidden inside a statement (data-modifying CTEs, SELECT INTO).
+
+        Postgres only allows data-modifying statements in a WITH clause, so only
+        the WITH clause is searched (MERGE's own WHEN ... UPDATE/INSERT are not
+        separate writes).
+        """
+        nested: list[SQLStatementType] = []
+        with_clause = node.args.get("with_") or node.args.get("with")
+        if with_clause is not None:
+            for child in with_clause.find_all(exp.Insert, exp.Update, exp.Delete, exp.Merge):
+                child_type = _EXPRESSION_MAP[type(child)]
+                if child_type != top and child_type not in nested:
+                    nested.append(child_type)
+        if isinstance(node, exp.Select) and node.args.get("into"):
+            nested.append(SQLStatementType.CREATE)
+        return nested
+
+    def _fallback_statements(self, sql: str) -> list[Optional[SQLStatementType]]:
+        """Regex-classify each statement of SQL that sqlglot cannot parse.
+
+        Splits on semicolon tokens (the tokenizer understands quotes, dollar
+        quoting and comments) so a stacked statement after an unparseable one
+        is still seen and classified.
+        """
+        try:
+            tokens = sqlglot.tokenize(sql, read="postgres")
+        except Exception:
+            logger.warning(f"Could not tokenize SQL, will deny: {sql[:100]}")
+            return [None]
+
+        types: list[Optional[SQLStatementType]] = []
+        start = 0
+        for end in [t.start for t in tokens if t.token_type == TokenType.SEMICOLON] + [len(sql)]:
+            part = sql[start:end].strip()
+            start = end + 1
+            if part:
+                types.append(self._regex_fallback(part))
+        if None in types:
+            logger.warning(f"Could not parse SQL, will deny: {sql[:100]}")
         return types
 
     def check(self, sql: str) -> SQLCheckResult:
         """Check if SQL is allowed by current policy."""
-        types = self.classify(sql)
+        analysis = self._analyze(sql)
+        statements = [top for top, _ in analysis]
+        types = self._flatten(analysis)
 
-        if not types:
+        if not statements:
             return SQLCheckResult(
                 allowed=False,
                 error_message="Could not determine SQL statement type.",
+            )
+
+        if None in statements:
+            return SQLCheckResult(
+                allowed=False,
+                parsed_types=types,
+                error_message=(
+                    "Could not determine the type of every statement. Transaction "
+                    "control (BEGIN/COMMIT/ROLLBACK), DO blocks and other "
+                    "unsupported statements are not allowed."
+                ),
             )
 
         for stmt_type in types:
@@ -184,8 +260,10 @@ class SQLGovernor:
             SQLStatementType.EXPLAIN,
             SQLStatementType.SET,
         }
-        types = self.classify(sql)
-        return any(t not in read_types for t in types)
+        analysis = self._analyze(sql)
+        if any(top is None for top, _ in analysis):
+            return True  # unknown statements are treated as writes
+        return any(t not in read_types for t in self._flatten(analysis))
 
     def _classify_expression(
         self, node: exp.Expression

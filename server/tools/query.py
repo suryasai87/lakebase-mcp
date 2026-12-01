@@ -79,6 +79,11 @@ def register_query_tools(mcp: FastMCP, governance: GovernancePolicy):
             # Route to read-only or read-write pool based on SQL classification
             if governance.sql_governor.is_write(params.sql):
                 rows = await pool.execute_query(params.sql, max_rows=params.max_rows)
+            elif len(governance.sql_governor.statements(params.sql)) > 1:
+                return (
+                    "Error: read statements run one at a time in a READ ONLY "
+                    "transaction. Send each statement as a separate call."
+                )
             else:
                 rows = await pool.execute_readonly(params.sql, max_rows=params.max_rows)
             return format_query_results(rows, fmt=params.response_format)
@@ -111,11 +116,18 @@ def register_query_tools(mcp: FastMCP, governance: GovernancePolicy):
                 SQLStatementType.SHOW,
                 SQLStatementType.DESCRIBE,
             }
+            # Exactly one statement: a stacked "; COMMIT; ..." would end the
+            # READ ONLY transaction and run the rest with write access.
+            statements = governance.sql_governor.statements(params.sql)
             types = governance.sql_governor.classify(params.sql)
-            if not types or any(t not in read_allowed for t in types):
+            if (
+                len(statements) != 1
+                or statements[0] not in read_allowed
+                or any(t not in read_allowed for t in types)
+            ):
                 return (
-                    "Error: Only SELECT, EXPLAIN, SHOW, and DESCRIBE queries "
-                    "are allowed with read_query. "
+                    "Error: read_query accepts exactly one SELECT, EXPLAIN, SHOW, "
+                    "or DESCRIBE statement. "
                     "Use lakebase_execute_query for writes."
                 )
             rows = await pool.execute_readonly(params.sql, max_rows=params.max_rows)
@@ -146,6 +158,11 @@ def register_query_tools(mcp: FastMCP, governance: GovernancePolicy):
             allowed, error_msg = governance.check_sql(params.sql)
             if not allowed:
                 return f"Error: EXPLAIN target query not allowed: {error_msg}"
+
+            # EXPLAIN takes a single statement; anything stacked after it
+            # would run outside the plan (and outside the READ ONLY transaction).
+            if len(governance.sql_governor.statements(params.sql)) != 1:
+                return "Error: EXPLAIN accepts exactly one statement."
 
             # EXPLAIN ANALYZE actually executes the query, so refuse it
             # for write statements — they would mutate data.
