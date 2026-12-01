@@ -328,7 +328,7 @@ Use `lakebase_generate_credential` to mint tokens, or `lakebase_setup_data_api_a
 | **Write guard** | All write/DDL queries blocked unless `LAKEBASE_ALLOW_WRITE=true` (legacy) or governed by `LAKEBASE_SQL_PROFILE` |
 | **SQL governance** | sqlglot-based AST parsing classifies all 17 SQL statement types with per-type allow/deny |
 | **Tool access control** | Per-tool allow/deny lists with pre-built profiles (read_only, analyst, developer, admin) |
-| **Read-only transactions** | `lakebase_read_query` wraps in `SET TRANSACTION READ ONLY` |
+| **Read-only transactions** | `lakebase_read_query` / `lakebase_explain_query` run exactly one statement inside `SET TRANSACTION READ ONLY`; the extended query protocol makes the server reject stacked statements |
 | **Dangerous function blocking** | `pg_terminate_backend`, `pg_cancel_backend`, `pg_reload_conf` are rejected at validation |
 | **Production branch protection** | `lakebase_delete_branch` refuses to delete `production` or `main` |
 | **Row limits** | Queries capped at `LAKEBASE_MAX_ROWS` (default: 1000) |
@@ -757,7 +757,7 @@ lakebase-mcp/
 ├── eval/
 │   └── evaluation.xml       # 10 evaluation Q&A pairs
 ├── app.yaml                 # Databricks App configuration (MCP server)
-├── pyproject.toml           # Project metadata (v0.4.0)
+├── pyproject.toml           # Project metadata (v0.6.0)
 ├── requirements.txt         # Pip-compatible requirements (includes sqlglot for SQL governance)
 └── TESTING_SCENARIOS.md     # Comprehensive test scenarios for all 58 tools
 ```
@@ -907,6 +907,20 @@ The following gaps were identified comparing the MCP implementation against the 
 | GAP-13 | HIGH | No Data API (REST) tools — tables only accessible via PostgreSQL wire protocol | **Fixed in v0.4.0** — 7 Data API tools added (GET/POST/PATCH/DELETE, OpenAPI, configure, status) |
 | GAP-14 | HIGH | No role management tools — no way to create OAuth roles or configure Data API access | **Fixed in v0.4.0** — 4 role management tools added |
 | GAP-15 | MEDIUM | No credential generation tool — users can't mint OAuth tokens for external tools | **Fixed in v0.4.0** — `generate_credential` tool added |
+| GAP-16 | CRITICAL | `read_query` / `explain_query` ran stacked statements (`SELECT 1; COMMIT; DO $$ … $$`) and data-modifying CTEs, escaping the READ ONLY transaction in every profile | **Fixed in v0.6.0** — one statement per read call (enforced by the guard and by the server), unclassifiable statements denied, writes inside `WITH` and `SELECT INTO` classified |
+| GAP-17 | HIGH | SQL built with f-string identifiers in `profile_table` and `lookup_features` | **Fixed in v0.6.0** (PR #1) — `psycopg.sql.Identifier` for every identifier |
+| GAP-18 | HIGH | Errors raised while using a connection (e.g. statement timeout) surfaced as `RuntimeError: generator didn't stop after athrow()`; no fallback when the read replica is down | **Fixed in v0.6.0** (PR #1) — only connection acquisition is retried; reads fall back to the primary and return connections to the right pool |
+| GAP-19 | MEDIUM | `pyyaml` missing from `requirements.txt` — on Databricks Apps a YAML governance file was silently ignored | **Fixed in v0.6.0** |
+| GAP-20 | MEDIUM | No Postgres-side query tuning tools | **Added in v0.6.0** (PR #2) — slow queries, index usage, table scan stats (primary compute, counter window reported) |
+| GAP-21 | HIGH | REST-backed tools (projects, branches, compute, endpoints, syncs, synced tables, credentials, Data API config) call `/api/2.0/lakebase/projects/…`. The Databricks SDK exposes Lakebase Autoscaling under `/api/2.0/postgres/…` and has no `/api/2.0/lakebase/` routes | **Open** — to be verified against a live workspace; new REST tools must use the SDK's `w.postgres` API |
+
+### Behavior changes in v0.6.0
+
+- `lakebase_read_query` and `lakebase_explain_query` accept exactly one statement; `lakebase_execute_query` runs read-only batches one statement at a time.
+- Transaction control (`BEGIN` / `COMMIT` / `ROLLBACK`) and `DO` blocks are denied in every SQL profile.
+- `lakebase_lookup_features` quotes table, column, and key names: they are case-sensitive and must match the stored name (usually lowercase); expressions are no longer accepted.
+- `lakebase_explain_query` refuses `analyze=true` on write statements and checks the inner SQL against the SQL profile.
+- The `query_optimization` category is granted to the `read_only`, `analyst`, and `developer` tool profiles.
 
 Full gap analysis with recommendations: [Confluence — Lakebase MCP Server](https://databricks.atlassian.net/wiki/spaces/FE/pages/6179390187)
 

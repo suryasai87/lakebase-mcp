@@ -318,6 +318,41 @@ TOOL_METADATA = {
             "response_format": {"type": "enum", "values": ["markdown", "json"], "default": "markdown"},
         },
     },
+    # --- query_optimization (server/tools/query_optimization.py) ---
+    "lakebase_list_slow_queries": {
+        "title": "List Slow Queries",
+        "description": "Slowest queries in the current database from pg_stat_statements (primary compute), ranked by total/mean time, calls, or rows. Needs pg_read_all_stats to show other roles' query text.",
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "parameters": {
+            "limit": {"type": "integer", "required": False, "default": 20, "description": "Queries to return (1-100)"},
+            "sort_by": {"type": "enum", "values": ["total_time", "mean_time", "calls", "rows"], "default": "total_time"},
+            "min_calls": {"type": "integer", "required": False, "default": 1, "description": "Minimum call count"},
+            "min_mean_time_ms": {"type": "number", "required": False, "default": 0, "description": "Minimum mean time (ms)"},
+            "response_format": {"type": "enum", "values": ["markdown", "json"], "default": "markdown"},
+        },
+    },
+    "lakebase_index_usage": {
+        "title": "Analyze Index Usage",
+        "description": "Index scan counts, tuple reads, and sizes from pg_stat_user_indexes (primary compute), with the window the counters cover. Lists zero-scan non-primary/unique indexes to verify.",
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "parameters": {
+            "schema_name": {"type": "string", "required": False, "default": "public", "description": "Schema to analyze"},
+            "response_format": {"type": "enum", "values": ["markdown", "json"], "default": "markdown"},
+        },
+    },
+    "lakebase_table_scan_stats": {
+        "title": "Table Sequential Scan Statistics",
+        "description": "Sequential vs index scans per table from pg_stat_user_tables (primary compute); flags large tables with mostly sequential scans.",
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "parameters": {
+            "schema_name": {"type": "string", "required": False, "default": "public", "description": "Schema to analyze"},
+            "min_seq_scan": {"type": "integer", "required": False, "default": 0, "description": "Minimum sequential scans"},
+            "response_format": {"type": "enum", "values": ["markdown", "json"], "default": "markdown"},
+        },
+    },
     # --- feature_read (server/tools/feature_store.py) ---
     "lakebase_lookup_features": {
         "title": "Lookup Online Features",
