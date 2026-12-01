@@ -11,6 +11,10 @@ env:
     value: "ep-hidden-haze-d2v9brhq.database.us-east-1.cloud.databricks.com"
   - name: LAKEBASE_DATABASE
     value: "databricks_postgres"
+  # Endpoint resource name — the app mints OAuth credentials for its service
+  # principal (needs a LAKEBASE_OAUTH_V1 role; see deploy/grant_app_readonly.sql)
+  - name: LAKEBASE_ENDPOINT
+    value: "projects/83eb266d-27f8-4467-a7df-2b048eff09d7/branches/br-shiny-math-d28d0cd4/endpoints/primary"
   # Read replica (optional)
   - name: LAKEBASE_REPLICA_HOST
     value: ""

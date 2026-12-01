@@ -3,6 +3,8 @@
 Comprehensive testing guide covering all **31 tools**, **4 prompt templates**, **1 resource**, governance, UC permissions, error handling, connection pool behavior, and end-to-end workflows.
 
 > **Latest Results (2026-02-21)**: **313 passed, 0 failed, 11 skipped** across 324 total tests.
+>
+> **v0.6.2 note (2026-12-01):** `lakebase_get_compute_metrics`, `lakebase_restart_compute`, `lakebase_rotate_credentials`, `lakebase_list_credentials` and `lakebase_list_synced_tables` were removed — the Lakebase API has no equivalent. Their scenarios below are marked *Removed*; the unit suite is now 675 tests (`tests/test_unit/`), and the REST tools were verified live on a scratch project.
 
 ---
 
@@ -69,8 +71,8 @@ Or via **Claude Desktop / Claude Code** with the MCP server configured.
 | 14 | Compute | `lakebase_get_compute_status` | Functional | P0 |
 | 15 | Compute | `lakebase_configure_autoscaling` | Functional | P1 |
 | 16 | Compute | `lakebase_configure_scale_to_zero` | Functional | P1 |
-| 17 | Compute | `lakebase_get_compute_metrics` | Functional | P1 |
-| 18 | Compute | `lakebase_restart_compute` | Functional | P2 |
+| 17 | Compute | ~~`lakebase_get_compute_metrics`~~ (removed v0.6.2) | — | — |
+| 18 | Compute | ~~`lakebase_restart_compute`~~ (removed v0.6.2) | — | — |
 | 19 | Compute | `lakebase_create_read_replica` | Functional | P2 |
 | 20 | Migration | `lakebase_prepare_migration` | Functional | P1 |
 | 21 | Migration | `lakebase_complete_migration` | Functional | P1 |
@@ -369,27 +371,9 @@ Or via **Claude Desktop / Claude Code** with the MCP server configured.
 - Step 1-2: Returns `{ "scale_to_zero_enabled": true, "timeout_seconds": ... }` with message about suspension
 - Step 3: Returns `{ "scale_to_zero_enabled": false }` with message about compute staying active
 
-### 5.5 — `lakebase_get_compute_metrics`
+### 5.5 — `lakebase_get_compute_metrics` *(Removed in v0.6.2 — no metrics API)*
 
-**Purpose**: Verify time-series metrics retrieval.
-
-**Steps**:
-1. Call with `period_minutes: 60` (last hour)
-2. Call with `period_minutes: 1440` (last 24 hours)
-
-**Expected**:
-- Returns JSON with CPU%, memory%, working set, connections, state transitions, CU allocation over time
-
-### 5.6 — `lakebase_restart_compute`
-
-**Purpose**: Verify compute restart (destructive — test carefully).
-
-**Steps**:
-1. Call `lakebase_restart_compute` with `project_name`, `branch_name` (preferably a non-production branch)
-
-**Expected**:
-- Returns `{ "status": "restarting", "message": "Compute is restarting..." }`
-- Subsequent queries may fail temporarily until restart completes
+### 5.6 — `lakebase_restart_compute` *(Removed in v0.6.2 — no restart API; use `lakebase_update_endpoint(disabled=...)`)*
 
 ### 5.7 — `lakebase_create_read_replica` — Valid and Invalid
 
@@ -586,7 +570,7 @@ Or via **Claude Desktop / Claude Code** with the MCP server configured.
 - `lakebase_explore_database`: References `lakebase_list_schemas`, `lakebase_list_tables`, `lakebase_describe_table`, `lakebase_read_query`, `lakebase_profile_table`, `lakebase_append_insight`
 - `lakebase_safe_migration`: References `lakebase_prepare_migration`, `lakebase_read_query`, `lakebase_explain_query`, `lakebase_complete_migration`
 - `lakebase_setup_sync`: References `lakebase_create_sync`, `lakebase_list_syncs`
-- `lakebase_autoscaling_tuning`: References `lakebase_get_compute_status`, `lakebase_get_compute_metrics`, `lakebase_configure_autoscaling`, `lakebase_configure_scale_to_zero`, `lakebase_create_read_replica`
+- `lakebase_autoscaling_tuning`: References `lakebase_get_compute_status`, `lakebase_list_slow_queries`, `lakebase_configure_autoscaling`, `lakebase_configure_scale_to_zero`, `lakebase_create_read_replica`
 
 ---
 
@@ -680,9 +664,8 @@ Or via **Claude Desktop / Claude Code** with the MCP server configured.
 2. `lakebase_read_query` with `max_rows: 0` (below min 1)
 3. `lakebase_read_query` with `max_rows: 1001` (above max 1000)
 4. `lakebase_configure_scale_to_zero` with `timeout_seconds: 59` (below min 60)
-5. `lakebase_configure_scale_to_zero` with `timeout_seconds: 3601` (above max 3600)
+5. `lakebase_configure_scale_to_zero` with `timeout_seconds: 604801` (above max 604800)
 6. `lakebase_configure_autoscaling` with `min_cu: 0.4` (below min 0.5)
-7. `lakebase_get_compute_metrics` with `period_minutes: 4` (below min 5)
 
 **Expected**:
 - All rejected by Pydantic validators with descriptive error messages
@@ -765,8 +748,8 @@ Or via **Claude Desktop / Claude Code** with the MCP server configured.
 
 **Steps**:
 1. `lakebase_get_compute_status` — current state and CU
-2. `lakebase_get_compute_metrics` with `period_minutes: 60` — usage trends
-3. `lakebase_configure_autoscaling` — adjust min/max CU based on metrics
+2. `lakebase_list_slow_queries` / `lakebase_table_scan_stats` — Postgres-side load (no compute-metrics API)
+3. `lakebase_configure_autoscaling` — adjust min/max CU based on that load
 4. `lakebase_configure_scale_to_zero` — set timeout based on workload type
 5. Optionally `lakebase_create_read_replica` for read-heavy workloads
 
@@ -943,7 +926,7 @@ export LAKEBASE_SQL_DENIED_TYPES=create,alter
 1. Call `lakebase_read_query` — should work (sql_query category allowed)
 2. Call `lakebase_list_schemas` — should work (schema_read allowed)
 3. Call `lakebase_create_branch` — should FAIL (branch_write not in read_only)
-4. Call `lakebase_restart_compute` — should FAIL (compute_write not in read_only)
+4. Call `lakebase_create_read_replica` — should FAIL (compute_write not in read_only)
 5. Call `lakebase_prepare_migration` — should FAIL (migration not in read_only)
 
 **Expected**:

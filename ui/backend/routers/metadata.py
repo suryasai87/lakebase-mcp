@@ -25,8 +25,8 @@ except ImportError:
         "project_read": ["lakebase_list_projects", "lakebase_describe_project", "lakebase_get_connection_string"],
         "branch_read": ["lakebase_list_branches"],
         "branch_write": ["lakebase_create_branch", "lakebase_delete_branch"],
-        "compute_read": ["lakebase_get_compute_status", "lakebase_get_compute_metrics"],
-        "compute_write": ["lakebase_configure_autoscaling", "lakebase_configure_scale_to_zero", "lakebase_restart_compute", "lakebase_create_read_replica"],
+        "compute_read": ["lakebase_get_compute_status"],
+        "compute_write": ["lakebase_configure_autoscaling", "lakebase_configure_scale_to_zero", "lakebase_create_read_replica"],
         "migration": ["lakebase_prepare_migration", "lakebase_complete_migration"],
         "sync_read": ["lakebase_list_syncs"],
         "sync_write": ["lakebase_create_sync"],
@@ -200,17 +200,6 @@ TOOL_METADATA = {
             "branch_name": {"type": "string", "required": False, "default": "production", "description": "Branch name"},
         },
     },
-    "lakebase_get_compute_metrics": {
-        "title": "Get Compute Metrics",
-        "description": "Get compute metrics: CPU utilization, memory usage, working set size, active connections, and state transitions.",
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "parameters": {
-            "project_name": {"type": "string", "required": True, "description": "Lakebase project name"},
-            "branch_name": {"type": "string", "required": False, "default": "production", "description": "Branch name"},
-            "period_minutes": {"type": "integer", "required": False, "default": 60, "description": "Metrics lookback period (5-1440 minutes)"},
-        },
-    },
     # --- compute_write (server/tools/compute.py) ---
     "lakebase_configure_autoscaling": {
         "title": "Configure Compute Autoscaling",
@@ -235,16 +224,6 @@ TOOL_METADATA = {
             "branch_name": {"type": "string", "required": False, "default": "production", "description": "Branch name"},
             "enabled": {"type": "boolean", "required": True, "description": "Enable or disable scale-to-zero"},
             "timeout_seconds": {"type": "integer", "required": False, "default": 300, "description": "Inactivity timeout (60-3600 seconds)"},
-        },
-    },
-    "lakebase_restart_compute": {
-        "title": "Restart Compute",
-        "description": "Restart a Lakebase branch compute. WARNING: Interrupts all active connections.",
-        "readOnlyHint": False,
-        "destructiveHint": False,
-        "parameters": {
-            "project_name": {"type": "string", "required": True, "description": "Lakebase project name"},
-            "branch_name": {"type": "string", "required": False, "default": "production", "description": "Branch name"},
         },
     },
     "lakebase_create_read_replica": {
@@ -284,8 +263,8 @@ TOOL_METADATA = {
     },
     # --- sync_read (server/tools/sync.py) ---
     "lakebase_list_syncs": {
-        "title": "List Sync Pipelines",
-        "description": "List all data sync pipelines for a Lakebase project. Shows source, target, direction, frequency, and status.",
+        "title": "List Lakebase -> Delta Syncs",
+        "description": "List the change-data-feed (CDF) configurations of a Lakebase database: Postgres schema -> Unity Catalog schema, with per-table status.",
         "readOnlyHint": True,
         "destructiveHint": False,
         "parameters": {
@@ -294,16 +273,15 @@ TOOL_METADATA = {
     },
     # --- sync_write (server/tools/sync.py) ---
     "lakebase_create_sync": {
-        "title": "Create Data Sync Pipeline",
-        "description": "Create a data synchronization pipeline between Delta tables (Unity Catalog) and Lakebase. Supports snapshot, triggered, and continuous CDC sync.",
+        "title": "Create Lakebase -> Delta Sync",
+        "description": "Continuously materialize the change data feed of every table in a Postgres schema as Delta tables in a Unity Catalog schema (CDF configuration). For Delta -> Lakebase use lakebase_create_synced_table.",
         "readOnlyHint": False,
         "destructiveHint": False,
         "parameters": {
-            "source_table": {"type": "string", "required": True, "description": "Source table"},
-            "target_table": {"type": "string", "required": True, "description": "Target table"},
-            "direction": {"type": "enum", "values": ["delta_to_lakebase", "lakebase_to_delta"], "required": True},
-            "frequency": {"type": "enum", "values": ["snapshot", "triggered", "continuous"], "default": "triggered"},
-            "project_name": {"type": "string", "required": True, "description": "Lakebase project name"},
+            "project_name": {"type": "string", "required": True, "description": "Lakebase project id or display name"},
+            "postgres_schema": {"type": "string", "required": True, "description": "Postgres schema to capture"},
+            "target_catalog": {"type": "string", "required": True, "description": "Unity Catalog catalog for the Delta tables"},
+            "target_schema": {"type": "string", "required": True, "description": "Existing Unity Catalog schema for the Delta tables"},
         },
     },
     # --- quality (server/tools/quality.py) ---

@@ -61,8 +61,8 @@ tools:
   #   project_read:  lakebase_list_projects, lakebase_describe_project, lakebase_get_connection_string
   #   branch_read:   lakebase_list_branches
   #   branch_write:  lakebase_create_branch, lakebase_delete_branch
-  #   compute_read:  lakebase_get_compute_status, lakebase_get_compute_metrics
-  #   compute_write: lakebase_configure_autoscaling, lakebase_configure_scale_to_zero, lakebase_restart_compute, lakebase_create_read_replica
+  #   compute_read:  lakebase_get_compute_status
+  #   compute_write: lakebase_configure_autoscaling, lakebase_configure_scale_to_zero, lakebase_create_read_replica
   #   migration:     lakebase_prepare_migration, lakebase_complete_migration
   #   sync_read:     lakebase_list_syncs
   #   sync_write:    lakebase_create_sync

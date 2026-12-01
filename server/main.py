@@ -1,7 +1,7 @@
 """Lakebase MCP Server — main entry point.
 
 Merged: base server + autoscaling compute tools + replica pool initialization.
-62 tools, 5 prompts, 1 resource, dual-layer governance, UC permissions, Data API, observability.
+60 tools, 5 prompts, 1 resource, dual-layer governance, UC permissions, Data API, observability.
 """
 import os
 import time
@@ -148,13 +148,13 @@ from server.prompts.templates import register_prompts
 
 register_query_tools(mcp, governance)   # SQL governance via GovernancePolicy
 register_schema_tools(mcp)
-register_instance_tools(mcp)
+register_instance_tools(mcp, governance)   # Tool governance for project writes
 register_branching_tools(mcp, governance)   # Tool governance for branch writes
-register_endpoint_tools(mcp)
+register_endpoint_tools(mcp, governance)   # Tool governance for endpoint writes
 register_compute_tools(mcp, governance)     # Tool governance for compute writes
 register_migration_tools(mcp, governance)   # Tool governance for migration ops
 register_sync_tools(mcp, governance)        # Tool governance for sync writes
-register_synced_table_tools(mcp)
+register_synced_table_tools(mcp, governance)  # Tool governance for synced table writes
 register_monitoring_tools(mcp)
 register_quality_tools(mcp)
 register_feature_store_tools(mcp)

@@ -21,8 +21,8 @@
     <answer>Use lakebase_create_sync with direction=delta_to_lakebase, frequency=continuous.</answer>
   </qa_pair>
   <qa_pair>
-    <question>Check the compute status of the production branch. If CPU is above 80%, scale up the max CU to 16.</question>
-    <answer>Use lakebase_get_compute_status, then lakebase_get_compute_metrics, then lakebase_configure_autoscaling with max_cu=16.</answer>
+    <question>Check the compute status of the production branch, then raise its max CU to 16.</question>
+    <answer>Use lakebase_get_compute_status, then lakebase_configure_autoscaling with max_cu=16.</answer>
   </qa_pair>
   <qa_pair>
     <question>Enable scale-to-zero with a 5-minute timeout on the dev branch to save costs.</question>

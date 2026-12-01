@@ -8,7 +8,7 @@ This server gives AI agents (Claude, GPT, Copilot, etc.) full control over Lakeb
 
 ## Key Capabilities
 
-- **65 tools** across 18 categories — query, schema, projects, branching, compute, migration, sync, synced tables, endpoints, monitoring, observability, quality, query optimization, feature store, UC governance, Data API, roles, credentials
+- **60 tools** across 17 categories — query, schema, projects, branching, compute, migration, sync, synced tables, endpoints, monitoring, observability, quality, query optimization, feature store, UC governance, Data API, roles
 - **5 prompt templates** — guided workflows for exploration, migration, sync, autoscaling tuning, and Data API setup
 - **1 session resource** — `memo://insights` for accumulating observations during analysis
 - **Interactive UI dashboard** — 5-page React + FastAPI app with tool explorer, governance matrix, connection wizard, and pricing calculator
@@ -21,7 +21,7 @@ This server gives AI agents (Claude, GPT, Copilot, etc.) full control over Lakeb
 
 ---
 
-## Tool Reference (65 Tools)
+## Tool Reference (60 Tools)
 
 ### Query Tools (3)
 
@@ -40,68 +40,65 @@ This server gives AI agents (Claude, GPT, Copilot, etc.) full control over Lakeb
 | `lakebase_describe_table` | Full table schema: columns, types, nullability, defaults, length/precision, indexes with definitions |
 | `lakebase_object_tree` | Hierarchical JSON tree: schemas -> tables -> columns. Includes TABLE, VIEW, MATERIALIZED VIEW |
 
-### Project Management Tools (7)
+All project, branch, compute, endpoint, sync, Data API and role tools use the public Lakebase Autoscaling API (`WorkspaceClient().postgres`, `/api/2.0/postgres/...`). Projects can be given by id or display name; `production` / `main` / omitted mean the project's default branch.
+
+### Project Management Tools (5)
 
 | Tool | Description |
 |------|-------------|
-| `lakebase_list_projects` | List all Lakebase projects in the workspace via Databricks API. Optional catalog filter |
-| `lakebase_describe_project` | Detailed project info: configuration, branches, compute sizes, storage usage, sync pipelines |
-| `lakebase_get_connection_string` | Get PostgreSQL connection string with temporary credentials via Databricks credential vending. Supports primary and replica endpoints. **Passwords redacted by default** |
-| `lakebase_create_project` | Create a new Lakebase project via Databricks REST API. Specify catalog, tier, and initial compute configuration |
-| `lakebase_delete_project` | Delete a Lakebase project (irreversible). Requires confirmation parameter to prevent accidental deletion |
-| `lakebase_rotate_credentials` | Rotate PostgreSQL credentials for a Lakebase project. Generates new short-lived tokens via credential vending |
-| `lakebase_list_credentials` | List active credentials/sessions for a Lakebase project. Shows credential age and expiration |
+| `lakebase_list_projects` | List Lakebase projects: id, display name, owner, Postgres version, default branch, last compute activity. Optional `name_contains` filter |
+| `lakebase_describe_project` | Project configuration plus every branch and its compute endpoints (type, state, CU range, suspend timeout, hosts) |
+| `lakebase_get_connection_string` | Direct and pooled connection strings for a branch's read-write or read-only endpoint. The user is the caller's identity. **Password redacted by default**; `show_password=true` mints a short-lived OAuth token |
+| `lakebase_create_project` | Create a project (id, display name, Postgres version, history retention, default CU range and suspend timeout, default branch, tags) |
+| `lakebase_delete_project` | Delete a project — requires `confirm=true`; `purge=true` deletes permanently instead of the restorable soft delete |
 
 ### Branching Tools (3)
 
 | Tool | Description |
 |------|-------------|
-| `lakebase_create_branch` | Create a copy-on-write branch (instant, shared storage). Optional parent branch selection |
-| `lakebase_list_branches` | List all branches with creation time, parent, compute status, CU allocation |
-| `lakebase_delete_branch` | Delete a branch (irreversible). **Cannot delete production/main** — enforced server-side |
+| `lakebase_create_branch` | Create a copy-on-write branch (instant, shared storage) from the default or a chosen parent branch; optional `ttl_hours` expiry |
+| `lakebase_list_branches` | List branches with default/protected flags, state, source branch, logical size, creation and expiry time |
+| `lakebase_delete_branch` | Delete a branch (irreversible). **The default branch and protected branches cannot be deleted** — checked against the API's own flags |
 
-### Compute Management Tools (6)
+### Compute Management Tools (4)
 
 | Tool | Description |
 |------|-------------|
-| `lakebase_get_compute_status` | Current state (`active`/`suspended`/`scaling_up`/`scaling_down`), CU allocation, connections, uptime |
-| `lakebase_configure_autoscaling` | Set min/max CU range. Rules: each CU = 2 GB RAM, max spread = 16 CU, 0.5–32 CU range. No restart needed |
-| `lakebase_configure_scale_to_zero` | Enable/disable auto-suspend with inactivity timeout (60–3600s). Dev: 60s, Staging: 300s, Prod: disabled |
-| `lakebase_get_compute_metrics` | Time-series: CPU%, memory%, working set, connections, state transitions. Lookback: 5–1440 minutes |
-| `lakebase_restart_compute` | Restart compute (interrupts active connections). For config changes, performance issues, or extension updates |
-| `lakebase_create_read_replica` | Create read replica with independent autoscaling. Shares storage (no data duplication) |
+| `lakebase_get_compute_status` | Endpoint state, pending state, CU range, scale-to-zero timeout, hosts, last activity, disabled flag |
+| `lakebase_configure_autoscaling` | Set the min/max CU range (0.5–64 CU, max spread 16 CU) with `update_endpoint` |
+| `lakebase_configure_scale_to_zero` | Enable auto-suspend with an inactivity timeout (60–604800 s) or disable it (`no_suspension`) |
+| `lakebase_create_read_replica` | Add a read-only endpoint with its own CU range. Shares storage (no data duplication) |
 
 ### Migration Tools (2)
 
 | Tool | Description |
 |------|-------------|
-| `lakebase_prepare_migration` | Create temporary branch from production, execute DDL migration SQL on the branch, and validate results before promoting |
-| `lakebase_complete_migration` | `apply=true`: replay DDL on production branch and clean up migration branch. `apply=false`: delete branch, discard changes |
+| `lakebase_prepare_migration` | Create a temporary `migration-*` branch (24 h expiry by default) from the default branch and run the DDL there over an OAuth-authenticated connection |
+| `lakebase_complete_migration` | `apply=true`: replay the DDL on the default branch, then delete the migration branch. `apply=false`: delete the branch and discard the changes |
 
-### Sync Tools (2)
-
-| Tool | Description |
-|------|-------------|
-| `lakebase_create_sync` | Create Delta <-> Lakebase sync pipeline. Directions: `delta_to_lakebase`, `lakebase_to_delta`. Frequencies: `snapshot`, `triggered`, `continuous` |
-| `lakebase_list_syncs` | List all sync pipelines with source, target, direction, frequency, status, last sync time |
-
-### Synced Tables Tools (4)
+### Sync Tools (2) — Lakebase → Delta
 
 | Tool | Description |
 |------|-------------|
-| `lakebase_list_synced_tables` | List all synced tables for a Lakebase project via the Synced Tables API. Shows source Delta table, sync status, and last sync time |
-| `lakebase_create_synced_table` | Create a new synced table (Delta to Lakebase reverse sync) via `/api/2.0/lakebase/projects/{name}/synced_tables`. Specify source catalog, schema, and table |
-| `lakebase_delete_synced_table` | Remove a synced table configuration. Stops ongoing sync and cleans up the Lakebase-side replica |
-| `lakebase_get_synced_table_status` | Get detailed sync status for a specific synced table: lag, throughput, last sync time, error state |
+| `lakebase_create_sync` | Continuously materialize the change data feed of every table in a Postgres schema as Delta tables in an existing Unity Catalog schema (CDF configuration, Beta). The Delta tables hold change history |
+| `lakebase_list_syncs` | List the database's CDF configurations with per-table status |
+
+### Synced Tables Tools (3) — Delta → Lakebase
+
+| Tool | Description |
+|------|-------------|
+| `lakebase_create_synced_table` | Sync one Unity Catalog table into Lakebase (primary key columns + `SNAPSHOT` / `TRIGGERED` / `CONTINUOUS` scheduling) |
+| `lakebase_delete_synced_table` | Delete a synced table — **drops the Postgres table and removes it from Unity Catalog**; requires `confirm=true` |
+| `lakebase_get_sync_status` | State, message, pipeline and last sync of a synced table (ONLINE alone does not mean the data is fresh) |
 
 ### Endpoint Management Tools (4)
 
 | Tool | Description |
 |------|-------------|
-| `lakebase_list_endpoints` | List all endpoints (primary and replica) for a Lakebase project with connection details and status |
-| `lakebase_create_endpoint` | Create a new endpoint (e.g., read replica endpoint) for a Lakebase project via REST API |
-| `lakebase_update_endpoint` | Update endpoint configuration: autoscaling CU range, allowed IP list, SSL mode |
-| `lakebase_delete_endpoint` | Delete a non-primary endpoint. Primary endpoints cannot be deleted |
+| `lakebase_list_endpoints` | List the compute endpoints of one branch or of every branch, with type, state, CU range and hosts |
+| `lakebase_create_endpoint` | Create a read-only endpoint on a branch |
+| `lakebase_update_endpoint` | Change CU range, scale-to-zero timeout or the `disabled` flag; only the fields passed are updated |
+| `lakebase_delete_endpoint` | Delete a read-only endpoint. Read-write endpoints are refused (use `disabled=true` instead) |
 
 ### Monitoring Tools (3)
 
@@ -152,17 +149,17 @@ Statistics are read from the **primary** compute and are per compute: scans serv
 | `lakebase_data_api_update` | Update rows via REST PATCH with required filters to prevent full-table updates |
 | `lakebase_data_api_delete` | Delete rows via REST DELETE with required filters to prevent full-table deletes |
 | `lakebase_data_api_schema` | Fetch OpenAPI 3 schema for client generation (TypeScript, Python, Go) or Postman/Swagger import |
-| `lakebase_data_api_configure` | Configure Data API settings: exposed schemas, max rows, CORS origins, OpenAPI toggle, Server-Timing headers |
-| `lakebase_data_api_status` | Check Data API enablement, endpoint URL, configuration, and authenticator role status |
+| `lakebase_data_api_configure` | Enable the Data API on a database, or update only the settings that change: exposed schemas, max rows, CORS origins, OpenAPI mode, Server-Timing headers |
+| `lakebase_data_api_status` | Data API enablement, base URL, exposed and available schemas, OpenAPI mode |
 
 ### Role Management Tools (4)
 
 | Tool | Description |
 |------|-------------|
-| `lakebase_create_db_role` | Create OAuth-linked Postgres role for users, service principals, or groups via databricks_auth extension |
+| `lakebase_create_db_role` | Register a user, service principal or group as an OAuth (`LAKEBASE_OAUTH_V1`) Postgres role through the roles API; `method='sql'` uses `databricks_create_role()` instead |
 | `lakebase_setup_data_api_access` | Grant authenticator role, schema USAGE, and table privileges for Data API access — full setup in one call |
 | `lakebase_generate_credential` | Generate a short-lived (1-hour) OAuth token for PostgreSQL or Data API access. Redacted by default |
-| `lakebase_list_db_roles` | List all Postgres roles with login capabilities and group memberships. Excludes system roles by default |
+| `lakebase_list_db_roles` | List a branch's Postgres roles from the roles API: identity type, auth method, memberships. Excludes system roles by default |
 
 ### Observability Tools (5)
 
@@ -645,31 +642,37 @@ async with streamablehttp_client("http://localhost:8000/mcp") as (read, write, _
 
 ```bash
 databricks apps create lakebase-mcp-server --profile DEFAULT
+databricks apps get lakebase-mcp-server --profile DEFAULT   # note service_principal_client_id
 ```
 
-2. **Set secrets** for the Lakebase connection
+2. **Point it at your Lakebase endpoint** in `app.yaml`: `LAKEBASE_HOST` (the endpoint host), `LAKEBASE_DATABASE`, and `LAKEBASE_ENDPOINT` (the endpoint resource name, `projects/<project>/branches/<branch>/endpoints/<endpoint>`). With `LAKEBASE_ENDPOINT` set, the app mints short-lived OAuth credentials for its own service principal.
+
+3. **Give the app's service principal database access**
 
 ```bash
-databricks apps set-secret lakebase-mcp-server LAKEBASE_HOST \
-  "ep-your-endpoint.database.us-east-1.cloud.databricks.com" --profile DEFAULT
-
-databricks apps set-secret lakebase-mcp-server LAKEBASE_DATABASE \
-  "databricks_postgres" --profile DEFAULT
+# Register the SP as an OAuth identity role (a plain SQL CREATE ROLE cannot log in with OAuth)
+databricks postgres create-role projects/<project>/branches/<branch> \
+  --role-id sp-lakebase-mcp-server \
+  --json '{"spec":{"identity_type":"SERVICE_PRINCIPAL","postgres_role":"<SP_CLIENT_ID>","auth_method":"LAKEBASE_OAUTH_V1"}}' \
+  --profile DEFAULT
 ```
 
-3. **Sync and deploy**
+Then, as the database owner, run [`deploy/grant_app_readonly.sql`](deploy/grant_app_readonly.sql) (Lakebase SQL editor or psql) with `<APP_SP_CLIENT_ID>` replaced. It grants read-only access to the schemas you own. REST-backed tools (projects, branches, compute, ...) run as the same service principal and only see Lakebase projects it has been granted access to.
+
+4. **Upload and deploy**
 
 ```bash
 DATABRICKS_USERNAME=$(databricks current-user me --profile DEFAULT | jq -r .userName)
 
-databricks sync . "/Users/$DATABRICKS_USERNAME/lakebase-mcp-server" --profile DEFAULT
+databricks workspace import-dir . "/Workspace/Users/$DATABRICKS_USERNAME/lakebase-mcp-server" \
+  --overwrite --profile DEFAULT   # stage only server/, app.yaml, requirements.txt, pyproject.toml
 
 databricks apps deploy lakebase-mcp-server \
   --source-code-path "/Workspace/Users/$DATABRICKS_USERNAME/lakebase-mcp-server" \
   --profile DEFAULT
 ```
 
-4. **Access the MCP endpoint**
+5. **Access the MCP endpoint** (send a Databricks OAuth token as `Authorization: Bearer ...`)
 
 ```
 https://lakebase-mcp-server-<workspace-id>.aws.databricksapps.com/mcp
@@ -757,7 +760,7 @@ lakebase-mcp/
 ├── eval/
 │   └── evaluation.xml       # 10 evaluation Q&A pairs
 ├── app.yaml                 # Databricks App configuration (MCP server)
-├── pyproject.toml           # Project metadata (v0.6.1)
+├── pyproject.toml           # Project metadata (v0.6.2)
 ├── requirements.txt         # Pip-compatible requirements (includes sqlglot for SQL governance)
 └── TESTING_SCENARIOS.md     # Comprehensive test scenarios for all 58 tools
 ```
@@ -802,8 +805,8 @@ LAKEBASE_E2E_TEST=true MCP_SERVER_URL=http://localhost:8000/mcp \
 | `LAKEBASE_POOL_MAX` | `10` | Maximum pool connections |
 | `LAKEBASE_POOL_MAX_LIFETIME` | `300` | Max connection age (seconds) |
 | `LAKEBASE_POOL_MAX_IDLE` | `60` | Max idle time before eviction (seconds) |
-| `LAKEBASE_DATA_API_URL` | *(auto-detected)* | Override Data API base URL (normally auto-detected from project metadata) |
-| `LAKEBASE_DATA_API_REGION` | *(auto-detected)* | Override region for Data API URL construction |
+| `LAKEBASE_ENDPOINT` | — | Endpoint resource name; when set (and `LAKEBASE_PG_PASSWORD` is not), the server mints OAuth credentials for its own identity |
+| `LAKEBASE_REPLICA_ENDPOINT` | — | Same, for the read replica |
 
 ---
 
@@ -821,7 +824,7 @@ LAKEBASE_E2E_TEST=true MCP_SERVER_URL=http://localhost:8000/mcp \
 
 > **You**: My dev database is costing too much. Can you enable scale-to-zero?
 >
-> **Agent**: *Calls `lakebase_get_compute_status` -> `lakebase_get_compute_metrics` -> `lakebase_configure_scale_to_zero`*
+> **Agent**: *Calls `lakebase_get_compute_status` -> `lakebase_configure_scale_to_zero`*
 >
 > Done. Your dev branch now suspends after 60s of inactivity and wakes in ~200ms on the next query. Based on your metrics, the compute was idle 78% of the time — this should significantly reduce costs.
 
@@ -895,7 +898,7 @@ The following gaps were identified comparing the MCP implementation against the 
 | GAP-1 | MEDIUM | CU spread validation uses 8 CU max — Databricks docs indicate 16 CU max spread | **Fixed in v0.3.0** — max spread updated to 16 CU |
 | GAP-2 | LOW | Autoscaling min/max CU not validated against tier-specific constraints | **Fixed in v0.3.0** — tier-aware validation added |
 | GAP-3 | HIGH | Migration tools are partial stubs — `prepare_migration` creates branch but doesn't execute DDL; `complete_migration(apply=true)` returns success without replaying DDL on production | **Fixed in v0.3.0** — migrations now execute DDL on branch and replay on production |
-| GAP-4 | HIGH | No Synced Tables API support (Delta to Lakebase reverse sync via `/api/2.0/lakebase/projects/{name}/synced_tables`) | **Fixed in v0.3.0** — 4 synced tables tools added |
+| GAP-4 | HIGH | No Synced Tables API support (Delta to Lakebase reverse sync) | **Fixed in v0.3.0** — synced tables tools added (on a path that did not exist; working since v0.6.2, see GAP-21) |
 | GAP-5 | MEDIUM | No endpoint management tools (create/update/delete endpoints via REST API) | **Fixed in v0.3.0** — 4 endpoint management tools added |
 | GAP-6 | MEDIUM | No credential/connection-string management via Lakebase REST API | **Fixed in v0.3.0** — `rotate_credentials` and `list_credentials` tools added |
 | GAP-7 | LOW | Missing `pg_stat_replication` and `pg_stat_wal` monitoring queries | **Fixed in v0.3.0** — `replication_status` and `wal_statistics` tools added |
@@ -912,9 +915,20 @@ The following gaps were identified comparing the MCP implementation against the 
 | GAP-18 | HIGH | Errors raised while using a connection (e.g. statement timeout) surfaced as `RuntimeError: generator didn't stop after athrow()`; no fallback when the read replica is down | **Fixed in v0.6.0** (PR #1) — only connection acquisition is retried; reads fall back to the primary and return connections to the right pool |
 | GAP-19 | MEDIUM | `pyyaml` missing from `requirements.txt` — on Databricks Apps a YAML governance file was silently ignored | **Fixed in v0.6.0** |
 | GAP-20 | MEDIUM | No Postgres-side query tuning tools | **Added in v0.6.0** (PR #2) — slow queries, index usage, table scan stats (primary compute, counter window reported) |
-| GAP-21 | HIGH | REST-backed tools (projects, branches, compute, endpoints, syncs, synced tables, credentials, Data API config) call `/api/2.0/lakebase/projects/…`. The Databricks SDK exposes Lakebase Autoscaling under `/api/2.0/postgres/…` and has no `/api/2.0/lakebase/` routes | **Open** — to be verified against a live workspace; new REST tools must use the SDK's `w.postgres` API |
+| GAP-21 | HIGH | REST-backed tools (projects, branches, compute, endpoints, syncs, synced tables, Data API config, credentials) called `/api/2.0/lakebase/projects/…`, which returns 404 | **Fixed in v0.6.2** — rewritten on the public `WorkspaceClient().postgres` API (`/api/2.0/postgres/…`) and verified live; tools with no API were removed |
 | GAP-22 | CRITICAL | HTTP transport answered only `/health`: the MCP app was mounted inside a wrapper (`/mcp` → 404, `/mcp/mcp` → 500 "Task group is not initialized") and `app_lifespan()` had the wrong signature, crashing every MCP session | **Fixed in v0.6.1** — FastMCP routes served directly, session manager and Lakebase pool started once at app startup; regression test `tests/test_unit/test_http_app.py` |
 | GAP-23 | HIGH | `mcp>=1.9.0` was unpinned — fresh installs (e.g. Databricks Apps) resolve mcp 2.x, which removed `mcp.server.fastmcp`, so the server failed to start | **Fixed in v0.6.1** — `mcp>=1.9.0,<2`; also binds `DATABRICKS_APP_PORT` when set |
+| GAP-24 | HIGH | On Databricks Apps the server had no Postgres credentials (`fe_sendauth: no password supplied`), so every SQL tool failed | **Fixed in v0.6.2** — `LAKEBASE_ENDPOINT` makes the server mint OAuth credentials for its service principal (see [Deploy](#option-a-databricks-apps-recommended)) |
+| GAP-25 | MEDIUM | Data API client closed its HTTP client with a method httpx does not have, so every Data API call errored | **Fixed in v0.6.2** |
+
+### Behavior changes in v0.6.2
+
+- **Removed** (no Lakebase API exists for them): `lakebase_rotate_credentials`, `lakebase_list_credentials`, `lakebase_get_compute_metrics`, `lakebase_restart_compute`, `lakebase_list_synced_tables`. The `credential_management` category is gone. Use `lakebase_generate_credential` for short-lived OAuth tokens and `lakebase_update_endpoint(disabled=...)` to suspend a compute.
+- `lakebase_create_sync` / `lakebase_list_syncs` now manage Lakebase → Delta change data feeds (schema-level CDF configurations); Delta → Lakebase uses the synced-table tools. Their inputs changed accordingly.
+- Branch parameters default to the project's default branch (`production` / `main` still work); projects can be given by display name.
+- `lakebase_delete_synced_table` now requires `confirm=true` (it drops the Postgres table); `lakebase_delete_endpoint` refuses read-write endpoints.
+- `lakebase_create_db_role` and `lakebase_list_db_roles` use the roles API and need `project_name`.
+- Requires `databricks-sdk>=0.171.0` and `psycopg-pool>=3.3.0`.
 
 ### Behavior changes in v0.6.0
 

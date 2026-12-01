@@ -1,4 +1,4 @@
-"""Test Tool-Level Access Control — all 65 tools across all 4 profiles.
+"""Test Tool-Level Access Control — all 60 tools across all 4 profiles.
 
 Tests tool categories, profile definitions, ToolAccessPolicy, allow/deny lists,
 category overrides, and individual tool overrides.
@@ -24,10 +24,10 @@ class TestToolCategories:
     """Verify category definitions are complete and correct."""
 
     def test_total_categories(self):
-        assert len(TOOL_CATEGORIES) == 27
+        assert len(TOOL_CATEGORIES) == 26
 
     def test_total_tools(self):
-        assert len(ALL_TOOLS) == 65
+        assert len(ALL_TOOLS) == 60
 
     def test_no_duplicate_tools(self):
         all_tools_flat = [t for tools in TOOL_CATEGORIES.values() for t in tools]
@@ -67,14 +67,12 @@ class TestToolCategories:
     def test_compute_read_category(self):
         assert set(TOOL_CATEGORIES["compute_read"]) == {
             "lakebase_get_compute_status",
-            "lakebase_get_compute_metrics",
         }
 
     def test_compute_write_category(self):
         assert set(TOOL_CATEGORIES["compute_write"]) == {
             "lakebase_configure_autoscaling",
             "lakebase_configure_scale_to_zero",
-            "lakebase_restart_compute",
             "lakebase_create_read_replica",
         }
 
@@ -153,7 +151,6 @@ class TestToolCategories:
 
     def test_synced_tables_read_category(self):
         assert set(TOOL_CATEGORIES["synced_tables_read"]) == {
-            "lakebase_list_synced_tables",
             "lakebase_get_sync_status",
         }
 
@@ -182,11 +179,6 @@ class TestToolCategories:
             "lakebase_reset_metrics",
         }
 
-    def test_credential_management_category(self):
-        assert set(TOOL_CATEGORIES["credential_management"]) == {
-            "lakebase_rotate_credentials",
-            "lakebase_list_credentials",
-        }
 
     def test_project_write_category(self):
         assert set(TOOL_CATEGORIES["project_write"]) == {
@@ -302,7 +294,6 @@ class TestResolveToolPolicy:
         assert policy.is_tool_allowed("lakebase_create_branch") is False
         assert policy.is_tool_allowed("lakebase_delete_branch") is False
         assert policy.is_tool_allowed("lakebase_configure_autoscaling") is False
-        assert policy.is_tool_allowed("lakebase_restart_compute") is False
         assert policy.is_tool_allowed("lakebase_prepare_migration") is False
         assert policy.is_tool_allowed("lakebase_create_sync") is False
 
@@ -338,7 +329,6 @@ class TestResolveToolPolicy:
         assert policy.is_tool_allowed("lakebase_read_query") is True
         assert policy.is_tool_allowed("lakebase_create_branch") is True
         assert policy.is_tool_allowed("lakebase_configure_autoscaling") is False
-        assert policy.is_tool_allowed("lakebase_restart_compute") is False
         assert policy.is_tool_allowed("lakebase_prepare_migration") is False
         assert policy.is_tool_allowed("lakebase_get_compute_status") is True  # compute_read not denied
 
@@ -394,9 +384,7 @@ class TestFullToolMatrixReadOnly:
         "lakebase_get_connection_string",
         "lakebase_list_branches",
         "lakebase_get_compute_status",
-        "lakebase_get_compute_metrics",
         "lakebase_list_syncs",
-        "lakebase_list_synced_tables",
         "lakebase_get_sync_status",
         "lakebase_list_endpoints",
         "lakebase_data_api_get",
@@ -431,7 +419,6 @@ class TestFullToolMatrixReadOnly:
         "lakebase_delete_branch",
         "lakebase_configure_autoscaling",
         "lakebase_configure_scale_to_zero",
-        "lakebase_restart_compute",
         "lakebase_create_read_replica",
         "lakebase_prepare_migration",
         "lakebase_complete_migration",
@@ -447,8 +434,6 @@ class TestFullToolMatrixReadOnly:
         "lakebase_data_api_configure",
         "lakebase_create_db_role",
         "lakebase_setup_data_api_access",
-        "lakebase_rotate_credentials",
-        "lakebase_list_credentials",
         "lakebase_create_project",
         "lakebase_delete_project",
     ]
@@ -462,7 +447,7 @@ class TestFullToolMatrixReadOnly:
         assert policy.is_tool_allowed(tool) is False, f"{tool} should be DENIED in read_only"
 
     def test_complete_coverage(self, policy):
-        """All 65 tools are covered in either ALLOWED or DENIED."""
+        """All 60 tools are covered in either ALLOWED or DENIED."""
         covered = set(self.ALLOWED + self.DENIED)
         assert covered == set(ALL_TOOLS), f"Missing tools: {set(ALL_TOOLS) - covered}"
 
@@ -478,8 +463,6 @@ class TestFullToolMatrixDeveloper:
     ADMIN_ONLY = [
         "lakebase_create_project",
         "lakebase_delete_project",
-        "lakebase_rotate_credentials",
-        "lakebase_list_credentials",
     ]
 
     @pytest.mark.parametrize("tool", ALL_TOOLS)

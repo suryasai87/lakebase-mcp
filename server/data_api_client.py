@@ -4,20 +4,20 @@ The Data API exposes Lakebase tables as REST resources with filtering,
 sorting, pagination, and resource embedding — all authenticated via
 Databricks OAuth bearer tokens.
 
-Base URL pattern:
-  https://<endpoint-id>.database.<region>.cloud.databricks.com/api/2.0/workspace/<workspace-id>/rest/<database>
-
-Read replicas use the replica endpoint host; writes to replicas fail with HTTP 405.
+Base URL: the Data API's ``status.url`` from the Lakebase API
+(``WorkspaceClient.postgres.get_data_api``), shaped like
+  https://<endpoint-host>/api/2.0/workspace/<workspace-id>/rest/<database>
+Requests address ``<base>/<schema>/<table>``. Read replicas serve the same path
+on the read-only endpoint's host; writes to replicas fail with HTTP 405.
 """
 
 import logging
 import time
 from typing import Any, Optional
-from urllib.parse import urlencode
+from urllib.parse import quote
 
 import httpx
 
-from server.config import config
 from server.observability import record_span, OperationType
 
 logger = logging.getLogger(__name__)
@@ -58,13 +58,18 @@ class LakebaseDataAPIClient:
 
     async def close(self):
         if self._client and not self._client.is_closed:
-            await self._client.close()
+            await self._client.aclose()
+
+    @property
+    def has_replica(self) -> bool:
+        return bool(self._replica_url)
 
     def _build_url(
         self, schema: str, table: str, use_replica: bool = False
     ) -> str:
         base = self._replica_url if (use_replica and self._replica_url) else self._base_url
-        return f"{base}/{schema}/{table}"
+        # Encode each segment so a name cannot add path segments or a query string.
+        return f"{base}/{quote(schema, safe='')}/{quote(table, safe='')}"
 
     def _build_filter_params(self, filters: dict[str, str]) -> str:
         """Build PostgREST filter query string from a dict.
@@ -182,7 +187,8 @@ class LakebaseDataAPIClient:
         """DELETE rows matching filters."""
         url = self._build_url(schema, table)
         return await self._timed_request(
-            "delete", f"DELETE:{schema}.{table}", url, params=filters
+            "delete", f"DELETE:{schema}.{table}", url,
+            params=filters, headers={"Prefer": "return=representation"},
         )
 
     async def get_openapi_schema(self) -> Any:

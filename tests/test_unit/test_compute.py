@@ -1,4 +1,4 @@
-"""Unit tests for compute management tools (Gap 3)."""
+"""Unit tests for compute management tool inputs (limits from the w.postgres EndpointSpec)."""
 import pytest
 from server.tools.compute import (
     ConfigureAutoscalingInput,
@@ -24,9 +24,13 @@ class TestAutoscalingValidation:
             )
 
     def test_max_cu_upper_bound(self):
+        # API ceiling: autoscaling_limit_max_cu "maximum value is 64"
+        assert ConfigureAutoscalingInput(
+            project_name="my-project", min_cu=48.0, max_cu=64.0
+        ).max_cu == 64.0
         with pytest.raises(ValueError):
             ConfigureAutoscalingInput(
-                project_name="my-project", min_cu=1.0, max_cu=64.0
+                project_name="my-project", min_cu=1.0, max_cu=64.5
             )
 
 
@@ -47,9 +51,13 @@ class TestScaleToZeroValidation:
             )
 
     def test_timeout_upper_bound(self):
+        # API range: suspend_timeout_duration "between 60s and 604800s"
+        assert ConfigureScaleToZeroInput(
+            project_name="my-project", enabled=True, timeout_seconds=7200
+        ).timeout_seconds == 7200
         with pytest.raises(ValueError):
             ConfigureScaleToZeroInput(
-                project_name="my-project", enabled=True, timeout_seconds=7200
+                project_name="my-project", enabled=True, timeout_seconds=604801
             )
 
 
@@ -59,4 +67,4 @@ class TestReadReplicaValidation:
             project_name="my-project", min_cu=0.5, max_cu=4.0
         )
         assert params.min_cu == 0.5
-        assert params.branch_name == "production"
+        assert params.branch_name is None  # None = the project's default branch

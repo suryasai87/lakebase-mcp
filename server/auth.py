@@ -21,45 +21,33 @@ class LakebaseAuth:
     def workspace_client(self) -> WorkspaceClient:
         return self._ws
 
-    async def get_lakebase_credentials(self, project_name: str) -> dict:
-        """Retrieve Lakebase credentials via Databricks credential vending.
-        Uses Unity Catalog permissions to validate access."""
-        try:
-            creds = self._ws.lakebase.get_credentials(instance_name=project_name)
-            return {
-                "host": creds.host,
-                "port": creds.port,
-                "user": creds.user,
-                "password": creds.password,
-                "database": creds.database,
-            }
-        except Exception as e:
-            logger.error(f"Failed to get Lakebase credentials: {e}")
-            raise
-
     async def generate_database_credential(
-        self, project_name: str, branch_name: str = "production",
-        endpoint_name: str = "primary",
+        self, project_name: str, branch_name: Optional[str] = None,
+        endpoint_name: Optional[str] = None,
     ) -> dict:
         """Generate a short-lived OAuth token for Lakebase PostgreSQL access.
 
-        Returns a 1-hour token usable as the PG password or Data API Bearer token.
-        Token expiry is checked only at login; open connections stay alive.
+        ``project_name`` is a project id or display name. ``branch_name`` defaults to
+        the project's default branch ("production"/"main" also mean the default
+        branch), and ``endpoint_name`` defaults to that branch's read-write endpoint.
+        A full ``projects/.../endpoints/...`` name may be passed as ``endpoint_name``.
+
+        Returns a token (at most 1 hour) usable as the PG password or Data API Bearer
+        token for the caller's identity. Token expiry is checked only at login; open
+        connections stay alive.
         """
+        # Imported here: server.lakebase_api imports this module.
+        from server import lakebase_api as la
+
         try:
-            endpoint_path = (
-                f"projects/{project_name}/branches/{branch_name}"
-                f"/endpoints/{endpoint_name}"
+            endpoint = await la.run(
+                la.endpoint_name, self._ws, project_name, branch_name, endpoint_name
             )
-            result = self._ws.api_client.do(
-                "POST",
-                "/api/2.0/postgres/generate-database-credential",
-                body={"endpoint": endpoint_path},
-            )
+            cred = await la.run(self._ws.postgres.generate_database_credential, endpoint=endpoint)
             return {
-                "token": result.get("token", ""),
-                "expire_time": result.get("expire_time", ""),
-                "endpoint": endpoint_path,
+                "token": cred.token or "",
+                "expire_time": cred.expire_time.ToJsonString() if cred.expire_time else "",
+                "endpoint": endpoint,
             }
         except Exception as e:
             logger.error(f"Failed to generate database credential: {e}")

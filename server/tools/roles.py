@@ -1,53 +1,115 @@
 """Lakebase Postgres role management and Data API access setup.
 
-Manages OAuth-linked Postgres roles for users, service principals, and groups,
-and configures the authenticator role grants required for Data API access.
+Identity roles (users, service principals, groups) are created and listed
+through the Lakebase Autoscaling API (``WorkspaceClient.postgres``). A plain SQL
+``CREATE ROLE`` for a Databricks identity makes a password role that the
+identity's OAuth token cannot log in to.
+
+The Data API grants (role -> authenticator, schema and table privileges) are
+plain Postgres GRANTs and run over the server's own database connection.
 
 Ref: https://docs.databricks.com/aws/en/oltp/projects/authentication
      https://docs.databricks.com/aws/en/oltp/projects/data-api
 """
 
 import json
-from pydantic import BaseModel, Field, ConfigDict
-from typing import Optional, Literal
+import re
+from typing import Literal, Optional
+
+from databricks.sdk.service.postgres import (
+    Role,
+    RoleAuthMethod,
+    RoleIdentityType,
+    RoleRoleSpec,
+)
 from mcp.server.fastmcp import FastMCP
-from server.auth import LakebaseAuth
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from server import lakebase_api as la
 from server.db import pool
-from server.utils.errors import handle_error
 from server.governance.policy import GovernancePolicy
+from server.utils.errors import handle_error
+
+ROLE_ID_PATTERN = r"^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"
+ROLE_ID_PREFIX = {"USER": "user", "SERVICE_PRINCIPAL": "sp", "GROUP": "group"}
+SYSTEM_ROLE_PREFIXES = ("databricks_", "cloud_", "pg_")
+SYSTEM_ROLES = {"authenticator", "anon", "anonymous"}
+TablePrivilege = Literal["SELECT", "INSERT", "UPDATE", "DELETE"]
 
 
 class CreateDBRoleInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
+    project_name: Optional[str] = Field(
+        default=None,
+        description="Lakebase project id or display name (required for method='api')",
+    )
+    branch_name: Optional[str] = Field(
+        default=None,
+        description="Branch id. Defaults to the project's default branch.",
+    )
     identity_name: str = Field(
         ...,
         description=(
-            "Databricks identity: email for USER, application UUID for SERVICE_PRINCIPAL, "
-            "or display name for GROUP"
+            "Databricks identity, used as the Postgres role name: email for USER, "
+            "application (client) id for SERVICE_PRINCIPAL, or group name for GROUP"
         ),
     )
     identity_type: Literal["USER", "SERVICE_PRINCIPAL", "GROUP"] = Field(
         ...,
         description="Identity type: USER, SERVICE_PRINCIPAL, or GROUP",
     )
+    role_id: Optional[str] = Field(
+        default=None,
+        description=(
+            "Id of the role resource (lowercase letters, digits and hyphens, starting "
+            "with a letter). Defaults to a slug of the identity, e.g. 'sp-8c01cfb1-...'."
+        ),
+        pattern=ROLE_ID_PATTERN,
+    )
+    method: Literal["api", "sql"] = Field(
+        default="api",
+        description=(
+            "'api' (default): create the role through the Lakebase API on the given "
+            "project/branch. 'sql': run databricks_create_role() over the server's database "
+            "connection; the Data API docs require SQL-created roles for roles that will "
+            "be granted to authenticator."
+        ),
+    )
+    wait_seconds: int = Field(
+        default=60,
+        description="Seconds to wait for the role to be created (method='api'; 0 = don't wait)",
+        ge=0,
+        le=600,
+    )
+
+    @model_validator(mode="after")
+    def _project_for_api(self):
+        if self.method == "api" and not self.project_name:
+            raise ValueError("project_name is required when method='api'")
+        return self
 
 
 class SetupDataAPIAccessInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     identity_name: str = Field(
         ...,
-        description="Databricks identity (email, SP UUID, or group name) to grant access",
+        description="Postgres role name of the identity (email, SP application id, or group name)",
+        min_length=1,
+        max_length=128,
     )
     schema_name: str = Field(
         default="public",
         description="Schema to grant access on (default: public)",
+        min_length=1,
+        max_length=63,
     )
-    privileges: list[str] = Field(
+    privileges: list[TablePrivilege] = Field(
         default=["SELECT"],
         description=(
             "Privileges to grant: SELECT, INSERT, UPDATE, DELETE. "
             "Use ['SELECT'] for read-only access."
         ),
+        min_length=1,
     )
     grant_sequences: bool = Field(
         default=True,
@@ -61,13 +123,16 @@ class SetupDataAPIAccessInput(BaseModel):
 
 class GenerateCredentialInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
-    project_name: str = Field(..., description="Lakebase project name")
-    branch_name: str = Field(
-        default="production", description="Branch name"
+    project_name: str = Field(..., description="Lakebase project id or display name")
+    branch_name: Optional[str] = Field(
+        default=None,
+        description="Branch id. Defaults to the project's default branch.",
     )
-    endpoint_name: str = Field(
-        default="primary",
-        description="Endpoint name (primary, or a read replica name)",
+    endpoint_name: Optional[str] = Field(
+        default=None,
+        description=(
+            "Endpoint id (or full resource name). Defaults to the branch's read-write endpoint."
+        ),
     )
     redact: bool = Field(
         default=True,
@@ -77,10 +142,62 @@ class GenerateCredentialInput(BaseModel):
 
 class ListDBRolesInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
+    project_name: str = Field(..., description="Lakebase project id or display name")
+    branch_name: Optional[str] = Field(
+        default=None,
+        description="Branch id. Defaults to the project's default branch.",
+    )
     include_system: bool = Field(
         default=False,
-        description="Include Databricks system roles (databricks_*, cloud_admin, etc.)",
+        description="Include system roles (authenticator, anonymous, databricks_*, pg_*, cloud_*)",
     )
+
+
+def _role_id_for(identity_name: str, identity_type: str) -> str:
+    """Slug that satisfies the role_id pattern (a raw UUID or email does not)."""
+    slug = re.sub(r"[^a-z0-9]+", "-", identity_name.lower()).strip("-")
+    role_id = f"{ROLE_ID_PREFIX[identity_type]}-{slug}" if slug else ROLE_ID_PREFIX[identity_type] + "-role"
+    return role_id[:63].rstrip("-")
+
+
+def _quote_ident(name: str) -> str:
+    """Quote a Postgres identifier (doubling embedded quotes)."""
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _op_name(op) -> Optional[str]:
+    """SDK operation wrappers expose ``name()`` as a method."""
+    name = getattr(op, "name", None)
+    return name() if callable(name) else name
+
+
+def _operation_result(op, wait_seconds: int) -> dict:
+    try:
+        result = la.operation_result(op, wait_seconds)
+    except TimeoutError:
+        result = {"done": False}
+    result["operation"] = _op_name(op)
+    return result
+
+
+def _role_summary(r) -> dict:
+    d = r.as_dict()
+    st = d.get("status") or d.get("spec") or {}
+    return {
+        "role_id": d.get("name", "").rsplit("/", 1)[-1] or st.get("role_id"),
+        "name": d.get("name"),
+        "postgres_role": st.get("postgres_role"),
+        "identity_type": st.get("identity_type"),
+        "auth_method": st.get("auth_method"),
+        "membership_roles": st.get("membership_roles", []),
+        "attributes": st.get("attributes", {}),
+        "created": d.get("create_time"),
+    }
+
+
+def _is_system_role(postgres_role: Optional[str]) -> bool:
+    name = postgres_role or ""
+    return name in SYSTEM_ROLES or name.startswith(SYSTEM_ROLE_PREFIXES)
 
 
 def register_role_tools(mcp: FastMCP, governance: GovernancePolicy = None):
@@ -98,19 +215,18 @@ def register_role_tools(mcp: FastMCP, governance: GovernancePolicy = None):
     async def lakebase_create_db_role(params: CreateDBRoleInput) -> str:
         """Create an OAuth-linked Postgres role for a Databricks identity.
 
-        Uses the databricks_auth extension to create a role that maps
-        a Databricks identity (user, service principal, or group) to a
-        Postgres role. The role gets LOGIN but no privileges — grant those
+        The role maps a Databricks user, service principal, or group to a
+        Postgres role that logs in with the identity's OAuth token
+        (LAKEBASE_OAUTH_V1). It gets LOGIN but no table privileges — grant those
         separately.
 
-        Prerequisites:
-        - CREATE and CREATE ROLE permissions on the database
-        - Must be authenticated with an OAuth token (not native Postgres)
-        - databricks_auth extension must be installed
+        method='api' (default) creates the role on a project branch through the
+        Lakebase API; requires CAN USE or CAN MANAGE on the project.
+        method='sql' runs databricks_create_role() over the server's database
+        connection (needs CREATE ROLE there). Per the Data API docs, roles that
+        will be granted to authenticator must be created this way.
 
-        Service principal IDs: found under Settings > Identity and access >
-        Service principals (use the application UUID, not the display name).
-
+        Service principals: pass the application (client) id, not the display name.
         Group names are case-sensitive and must match the workspace exactly.
         """
         if governance:
@@ -118,27 +234,62 @@ def register_role_tools(mcp: FastMCP, governance: GovernancePolicy = None):
             if not allowed:
                 return f"Error: {error_msg}"
         try:
-            await pool.execute_query(
-                "CREATE EXTENSION IF NOT EXISTS databricks_auth",
-                tool_name="lakebase_create_db_role",
+            if params.method == "sql":
+                await pool.execute_query(
+                    "CREATE EXTENSION IF NOT EXISTS databricks_auth",
+                    tool_name="lakebase_create_db_role",
+                )
+                await pool.execute_query(
+                    "SELECT databricks_create_role(%s, %s)",
+                    (params.identity_name, params.identity_type),
+                    tool_name="lakebase_create_db_role",
+                )
+                return json.dumps(
+                    {
+                        "status": "created",
+                        "method": "sql",
+                        "identity_name": params.identity_name,
+                        "identity_type": params.identity_type,
+                        "message": (
+                            f"Postgres role created for {params.identity_type} "
+                            f"'{params.identity_name}' on the server's database. The role has "
+                            "LOGIN but no privileges. Use lakebase_setup_data_api_access to "
+                            "grant permissions."
+                        ),
+                    },
+                    indent=2,
+                )
+
+            ws = la.client()
+            branch = await la.run(la.branch_name, ws, params.project_name, params.branch_name)
+            role_id = params.role_id or _role_id_for(params.identity_name, params.identity_type)
+            role = Role(
+                spec=RoleRoleSpec(
+                    postgres_role=params.identity_name,
+                    identity_type=RoleIdentityType[params.identity_type],
+                    auth_method=RoleAuthMethod.LAKEBASE_OAUTH_V1,
+                )
             )
-            await pool.execute_query(
-                "SELECT databricks_create_role(%s, %s)",
-                (params.identity_name, params.identity_type),
-                tool_name="lakebase_create_db_role",
-            )
+            op = await la.run(ws.postgres.create_role, parent=branch, role=role, role_id=role_id)
+            result = await la.run(_operation_result, op, params.wait_seconds)
             return json.dumps(
                 {
-                    "status": "created",
-                    "identity_name": params.identity_name,
+                    "status": "created" if result["done"] else "creating",
+                    "method": "api",
+                    "role": f"{branch}/roles/{role_id}",
+                    "postgres_role": params.identity_name,
                     "identity_type": params.identity_type,
+                    "auth_method": RoleAuthMethod.LAKEBASE_OAUTH_V1.value,
+                    **result,
                     "message": (
-                        f"Postgres role created for {params.identity_type} "
-                        f"'{params.identity_name}'. The role has LOGIN but no privileges. "
-                        "Use lakebase_setup_data_api_access to grant permissions."
+                        f"OAuth role for {params.identity_type} '{params.identity_name}' "
+                        + ("created" if result["done"] else "is being created")
+                        + f" on {branch}. It has LOGIN but no table privileges; grant them "
+                        "with SQL (lakebase_setup_data_api_access for Data API access)."
                     ),
                 },
                 indent=2,
+                default=str,
             )
         except Exception as e:
             return handle_error(e)
@@ -158,6 +309,9 @@ def register_role_tools(mcp: FastMCP, governance: GovernancePolicy = None):
     ) -> str:
         """Grant a Databricks identity the permissions needed for Data API access.
 
+        Runs over the server's own database connection, so it applies to the
+        database the server is connected to (LAKEBASE_HOST / LAKEBASE_ENDPOINT).
+
         The Data API requires:
         1. The identity's Postgres role is GRANTED to authenticator
         2. The role has USAGE on the target schema
@@ -165,13 +319,14 @@ def register_role_tools(mcp: FastMCP, governance: GovernancePolicy = None):
         4. Optionally: USAGE on sequences (for serial columns) and EXECUTE on functions (for RPC)
 
         WARNING: Do not grant the project owner role to authenticator. Use a
-        service principal or non-owner user. Roles created via the UI (not
-        databricks_create_role) cannot be granted to authenticator.
+        service principal or non-owner user. Per the Data API docs, roles
+        created in the Lakebase UI cannot be granted to authenticator; create
+        them with lakebase_create_db_role(method='sql').
 
         Steps this tool executes:
         1. GRANT "{identity}" TO authenticator
-        2. GRANT USAGE ON SCHEMA {schema} TO "{identity}"
-        3. GRANT {privileges} ON ALL TABLES IN SCHEMA {schema} TO "{identity}"
+        2. GRANT USAGE ON SCHEMA "{schema}" TO "{identity}"
+        3. GRANT {privileges} ON ALL TABLES IN SCHEMA "{schema}" TO "{identity}"
         4. (optional) GRANT USAGE ON ALL SEQUENCES
         5. (optional) GRANT EXECUTE ON ALL FUNCTIONS
         """
@@ -180,72 +335,48 @@ def register_role_tools(mcp: FastMCP, governance: GovernancePolicy = None):
             if not allowed:
                 return f"Error: {error_msg}"
         try:
-            identity = params.identity_name
-            schema = params.schema_name
-            grants_executed = []
-
-            await pool.execute_query(
-                f'GRANT "{identity}" TO authenticator',
-                tool_name="lakebase_setup_data_api_access",
-            )
-            grants_executed.append(f'GRANT "{identity}" TO authenticator')
-
-            await pool.execute_query(
-                f'GRANT USAGE ON SCHEMA {schema} TO "{identity}"',
-                tool_name="lakebase_setup_data_api_access",
-            )
-            grants_executed.append(f'GRANT USAGE ON SCHEMA {schema} TO "{identity}"')
-
-            privs = ", ".join(params.privileges)
-            await pool.execute_query(
-                f'GRANT {privs} ON ALL TABLES IN SCHEMA {schema} TO "{identity}"',
-                tool_name="lakebase_setup_data_api_access",
-            )
-            grants_executed.append(
-                f'GRANT {privs} ON ALL TABLES IN SCHEMA {schema} TO "{identity}"'
-            )
-
+            identity = _quote_ident(params.identity_name)
+            schema = _quote_ident(params.schema_name)
+            privs = ", ".join(dict.fromkeys(params.privileges))
+            statements = [
+                f"GRANT {identity} TO authenticator",
+                f"GRANT USAGE ON SCHEMA {schema} TO {identity}",
+                f"GRANT {privs} ON ALL TABLES IN SCHEMA {schema} TO {identity}",
+            ]
             if params.grant_sequences:
-                await pool.execute_query(
-                    f'GRANT USAGE ON ALL SEQUENCES IN SCHEMA {schema} TO "{identity}"',
-                    tool_name="lakebase_setup_data_api_access",
-                )
-                grants_executed.append(
-                    f'GRANT USAGE ON ALL SEQUENCES IN SCHEMA {schema} TO "{identity}"'
-                )
-
+                statements.append(f"GRANT USAGE ON ALL SEQUENCES IN SCHEMA {schema} TO {identity}")
             if params.grant_functions:
-                await pool.execute_query(
-                    f'GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA {schema} TO "{identity}"',
-                    tool_name="lakebase_setup_data_api_access",
-                )
-                grants_executed.append(
-                    f'GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA {schema} TO "{identity}"'
-                )
+                statements.append(f"GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA {schema} TO {identity}")
+
+            grants_executed = []
+            for statement in statements:
+                await pool.execute_query(statement, tool_name="lakebase_setup_data_api_access")
+                grants_executed.append(statement)
 
             return json.dumps(
                 {
                     "status": "configured",
-                    "identity": identity,
-                    "schema": schema,
-                    "privileges": params.privileges,
+                    "identity": params.identity_name,
+                    "schema": params.schema_name,
+                    "privileges": list(dict.fromkeys(params.privileges)),
                     "grants_executed": grants_executed,
                     "message": (
-                        f"Data API access configured for '{identity}' on schema '{schema}'. "
-                        f"The identity can now use the REST Data API with Databricks OAuth tokens."
+                        f"Data API access configured for '{params.identity_name}' on schema "
+                        f"'{params.schema_name}'. The identity can now use the REST Data API "
+                        "with Databricks OAuth tokens."
                     ),
                 },
                 indent=2,
             )
         except Exception as e:
-            error_str = str(e)
-            if "42501" in error_str and "permission denied to grant role" in error_str.lower():
+            if "permission denied to grant role" in str(e).lower():
                 return (
                     f"Error: Cannot grant role '{params.identity_name}' to authenticator. "
                     "This happens when:\n"
-                    "- The role was created via the UI instead of databricks_create_role\n"
+                    "- The role was created in the Lakebase UI (possibly also the Lakebase API) "
+                    "instead of databricks_create_role\n"
                     "- The target is the project owner role\n"
-                    "Fix: use lakebase_create_db_role to create the role via SQL, then retry."
+                    "Fix: create the role with lakebase_create_db_role(method='sql'), then retry."
                 )
             return handle_error(e)
 
@@ -267,7 +398,7 @@ def register_role_tools(mcp: FastMCP, governance: GovernancePolicy = None):
         Returns a temporary token (1-hour expiry) that can be used as the
         PostgreSQL password for direct wire protocol or Data API access.
 
-        The token is scoped to the requesting user's Databricks identity.
+        The token is scoped to the requesting Databricks identity.
         Token expiry is checked only at login; open connections stay alive.
 
         Use for:
@@ -278,19 +409,13 @@ def register_role_tools(mcp: FastMCP, governance: GovernancePolicy = None):
         By default, the token is redacted for safety. Set redact=False for the full token.
         """
         try:
-            auth = LakebaseAuth()
-            ws = auth.workspace_client
-            endpoint_path = (
-                f"projects/{params.project_name}/branches/{params.branch_name}"
-                f"/endpoints/{params.endpoint_name}"
+            ws = la.client()
+            endpoint = await la.run(
+                la.endpoint_name, ws, params.project_name, params.branch_name, params.endpoint_name
             )
-            result = ws.api_client.do(
-                "POST",
-                "/api/2.0/postgres/generate-database-credential",
-                body={"endpoint": endpoint_path},
-            )
-            token = result.get("token", "")
-            expire_time = result.get("expire_time", "")
+            credential = await la.run(ws.postgres.generate_database_credential, endpoint=endpoint)
+            token = credential.token or ""
+            expire_time = credential.as_dict().get("expire_time", "")
 
             if params.redact and len(token) > 8:
                 token_display = token[:4] + "..." + token[-4:]
@@ -302,11 +427,11 @@ def register_role_tools(mcp: FastMCP, governance: GovernancePolicy = None):
             output = {
                 "token": token_display,
                 "expire_time": expire_time,
-                "endpoint": endpoint_path,
+                "endpoint": endpoint,
                 "usage": (
                     "Use the token as the PostgreSQL password with your Databricks "
-                    "identity (email) as the username, or as the Bearer token for "
-                    "Data API requests."
+                    "identity (email, or the service principal's application id) as the "
+                    "username, or as the Bearer token for Data API requests."
                 ),
             }
 
@@ -331,42 +456,29 @@ def register_role_tools(mcp: FastMCP, governance: GovernancePolicy = None):
         },
     )
     async def lakebase_list_db_roles(params: ListDBRolesInput) -> str:
-        """List all Postgres roles in the Lakebase database.
+        """List the Postgres roles on a Lakebase branch.
 
-        Shows role name, login capability, and membership in other roles.
-        By default excludes Databricks system roles (databricks_*, cloud_admin).
-        Set include_system=True to see all roles.
+        Shows each role's Postgres name, backing Databricks identity type, auth
+        method (LAKEBASE_OAUTH_V1, PG_PASSWORD_SCRAM_SHA_256, NO_LOGIN), role
+        attributes and standard memberships (e.g. DATABRICKS_SUPERUSER).
+        Memberships granted with SQL (e.g. GRANT ... TO authenticator) are not
+        part of this listing.
+
+        By default excludes system roles (authenticator, anonymous, databricks_*,
+        pg_*, cloud_*). Set include_system=True to see all roles.
         """
         try:
-            where = ""
+            ws = la.client()
+            branch = await la.run(la.branch_name, ws, params.project_name, params.branch_name)
+            roles = await la.run(lambda: list(ws.postgres.list_roles(parent=branch)))
+            summaries = [_role_summary(r) for r in roles]
             if not params.include_system:
-                where = (
-                    "WHERE r.rolname NOT LIKE 'databricks_%' "
-                    "AND r.rolname NOT LIKE 'cloud_%' "
-                    "AND r.rolname NOT LIKE 'pg_%' "
-                    "AND r.rolname NOT IN ('authenticator', 'anon')"
-                )
-            sql = f"""
-                SELECT
-                    r.rolname AS role_name,
-                    r.rolcanlogin AS can_login,
-                    r.rolcreatedb AS can_create_db,
-                    r.rolcreaterole AS can_create_role,
-                    COALESCE(
-                        array_agg(m.rolname ORDER BY m.rolname)
-                        FILTER (WHERE m.rolname IS NOT NULL),
-                        ARRAY[]::text[]
-                    ) AS member_of
-                FROM pg_roles r
-                LEFT JOIN pg_auth_members am ON am.member = r.oid
-                LEFT JOIN pg_roles m ON m.oid = am.roleid
-                {where}
-                GROUP BY r.rolname, r.rolcanlogin, r.rolcreatedb, r.rolcreaterole
-                ORDER BY r.rolname
-            """
-            rows = await pool.execute_readonly(
-                sql, tool_name="lakebase_list_db_roles"
+                summaries = [s for s in summaries if not _is_system_role(s["postgres_role"])]
+            summaries.sort(key=lambda s: s["postgres_role"] or "")
+            return json.dumps(
+                {"branch": branch, "role_count": len(summaries), "roles": summaries},
+                indent=2,
+                default=str,
             )
-            return json.dumps(rows, indent=2, default=str)
         except Exception as e:
             return handle_error(e)

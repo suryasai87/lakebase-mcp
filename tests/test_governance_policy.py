@@ -498,9 +498,8 @@ class TestToolCategoryDenyWithProfile:
         assert policy.check_tool_access("lakebase_read_query") == (True, "")
         assert policy.check_tool_access("lakebase_create_branch") == (True, "")
         assert policy.check_tool_access("lakebase_configure_autoscaling")[0] is False
-        assert policy.check_tool_access("lakebase_restart_compute")[0] is False
+        assert policy.check_tool_access("lakebase_create_read_replica")[0] is False
         assert policy.check_tool_access("lakebase_prepare_migration")[0] is False
         assert policy.check_tool_access("lakebase_complete_migration")[0] is False
         # compute_read still works
         assert policy.check_tool_access("lakebase_get_compute_status") == (True, "")
-        assert policy.check_tool_access("lakebase_get_compute_metrics") == (True, "")

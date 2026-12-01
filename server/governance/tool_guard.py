@@ -37,12 +37,10 @@ TOOL_CATEGORIES: dict[str, list[str]] = {
     ],
     "compute_read": [
         "lakebase_get_compute_status",
-        "lakebase_get_compute_metrics",
     ],
     "compute_write": [
         "lakebase_configure_autoscaling",
         "lakebase_configure_scale_to_zero",
-        "lakebase_restart_compute",
         "lakebase_create_read_replica",
     ],
     "migration": [
@@ -77,7 +75,6 @@ TOOL_CATEGORIES: dict[str, list[str]] = {
         "lakebase_list_catalog_grants",
     ],
     "synced_tables_read": [
-        "lakebase_list_synced_tables",
         "lakebase_get_sync_status",
     ],
     "synced_tables_write": [
@@ -122,10 +119,6 @@ TOOL_CATEGORIES: dict[str, list[str]] = {
         "lakebase_error_rates",
         "lakebase_server_health",
         "lakebase_reset_metrics",
-    ],
-    "credential_management": [
-        "lakebase_rotate_credentials",
-        "lakebase_list_credentials",
     ],
     "project_write": [
         "lakebase_create_project",

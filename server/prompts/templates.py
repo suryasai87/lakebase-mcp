@@ -25,13 +25,13 @@ Read-only queries are automatically routed to the read replica if one is availab
         return """You are performing a safe database migration on Lakebase. Follow this workflow:
 
 1. **Prepare**: Call lakebase_prepare_migration with your DDL SQL
-   - This creates a temporary branch and applies the migration there
-2. **Test**: Use lakebase_read_query on the migration branch to verify:
-   - Schema changes applied correctly
-   - Existing queries still work
-   - No data loss or corruption
-3. **Validate**: Call lakebase_explain_query on critical queries against the branch
-4. **Complete**: Call lakebase_complete_migration with apply=true to merge, or apply=false to discard
+   - This creates a temporary migration branch (expires after 24 hours by default)
+     and applies the DDL there
+2. **Inspect**: Review the prepare result. lakebase_read_query and lakebase_explain_query
+   query the server's configured database, not the migration branch; to test against the
+   branch, connect to it with lakebase_get_connection_string(branch_name=<migration branch>)
+3. **Complete**: Call lakebase_complete_migration with apply=true to replay the DDL on the
+   default branch, or apply=false to discard the migration branch
 
 NEVER apply DDL directly to the production branch. Always use the branch workflow."""
 
@@ -45,12 +45,16 @@ Common patterns:
 - **Operational analytics**: Sync transactional Lakebase data -> Delta for BI/ML
 - **Real-time apps**: Continuous sync for live dashboards
 
-Steps:
-1. Identify source and target tables
-2. Choose direction (delta_to_lakebase or lakebase_to_delta)
-3. Choose frequency (snapshot, triggered, or continuous)
-4. Call lakebase_create_sync
-5. Monitor with lakebase_list_syncs"""
+Delta -> Lakebase (one table at a time):
+1. Call lakebase_create_synced_table with the source UC table, primary key columns and a
+   scheduling policy (SNAPSHOT, TRIGGERED or CONTINUOUS)
+2. Monitor with lakebase_get_sync_status (ONLINE does not by itself mean the data is fresh)
+
+Lakebase -> Delta (a whole Postgres schema, continuous change data feed):
+1. Make sure the target Unity Catalog schema exists
+2. Call lakebase_create_sync with the Postgres schema and the target catalog/schema
+3. Monitor with lakebase_list_syncs. The Delta tables hold change history, so readers need a
+   "latest row per primary key" view for current state"""
 
     @mcp.prompt("lakebase_data_api_setup")
     async def data_api_setup() -> str:
@@ -101,8 +105,9 @@ RLS: enable Row Level Security on tables for per-user data isolation.
         return """You are tuning Lakebase compute autoscaling. Follow this workflow:
 
 1. **Check current state**: Call lakebase_get_compute_status to see current CU, state, and config
-2. **Review metrics**: Call lakebase_get_compute_metrics to see CPU, memory, and working set trends
-3. **Configure autoscaling**: Based on metrics:
+2. **Review load**: Lakebase has no compute-metrics API, so read load from Postgres —
+   lakebase_list_slow_queries and lakebase_table_scan_stats — and lakebase_performance_metrics for MCP-side latency
+3. **Configure autoscaling**: Based on that load:
    - If CPU is consistently high -> increase min_cu
    - If memory pressure -> increase max_cu
    - If mostly idle -> reduce min_cu or enable scale-to-zero

@@ -10,7 +10,7 @@ MCP_SERVER_URL = os.environ.get("MCP_SERVER_URL", "http://localhost:8000/mcp")
 class TestMCPProtocol:
 
     async def test_list_tools(self):
-        """Verify all 27 expected tools are registered."""
+        """Verify the core tools are registered."""
         from mcp import ClientSession
         from mcp.client.streamable_http import streamablehttp_client
 
@@ -38,12 +38,10 @@ class TestMCPProtocol:
                     "lakebase_create_branch",
                     "lakebase_list_branches",
                     "lakebase_delete_branch",
-                    # Compute (6) — NEW from gap analysis
+                    # Compute (4)
                     "lakebase_get_compute_status",
                     "lakebase_configure_autoscaling",
                     "lakebase_configure_scale_to_zero",
-                    "lakebase_get_compute_metrics",
-                    "lakebase_restart_compute",
                     "lakebase_create_read_replica",
                     # Migration (2)
                     "lakebase_prepare_migration",
@@ -61,7 +59,6 @@ class TestMCPProtocol:
                 ]
                 for tool in expected_tools:
                     assert tool in tool_names, f"Missing tool: {tool}"
-                assert len(tool_names) == 27
 
     async def test_list_resources(self):
         """Verify memo://insights resource is registered."""
