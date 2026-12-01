@@ -2,6 +2,9 @@
 
 Inspired by Neon MCP's list_slow_queries / prepare_query_tuning / complete_query_tuning.
 Uses pg_stat_statements and pg_stat_user_indexes for analysis via psycopg.
+
+Statistics are read from the primary compute and are per compute: replica
+traffic is not included, and counters restart when the compute restarts.
 """
 import json
 from pydantic import BaseModel, Field, ConfigDict
@@ -9,7 +12,7 @@ from typing import Optional
 from mcp.server.fastmcp import FastMCP
 from server.db import pool
 from server.utils.errors import handle_error
-from server.utils.formatting import ResponseFormat, format_query_results
+from server.utils.formatting import ResponseFormat
 
 
 class SlowQueriesInput(BaseModel):
@@ -65,6 +68,29 @@ SORT_COLUMNS = {
     "rows": "rows",
 }
 
+# pg_stat_* counters are per compute: they cover only the compute they are read
+# from (the primary — scans served by read replicas are not included) and start
+# again from zero when that compute restarts, including resume from scale-to-zero.
+STATS_WINDOW_SQL = """SELECT
+    GREATEST(pg_postmaster_start_time(), d.stats_reset) AS counters_since
+FROM pg_stat_database d
+WHERE d.datname = current_database()"""
+
+INSUFFICIENT_PRIVILEGE = "<insufficient privilege>"
+
+
+async def _counters_since(tool_name: str) -> Optional[str]:
+    """When the primary's statistics counters started (restart or reset)."""
+    rows = await pool.execute_readonly(
+        STATS_WINDOW_SQL, tool_name=tool_name, prefer_replica=False
+    )
+    return str(rows[0]["counters_since"]) if rows and rows[0]["counters_since"] else None
+
+
+def _one_line(text) -> str:
+    """Collapse query text to one line so it cannot break the markdown layout."""
+    return " ".join(str(text).split()).replace("`", "'")
+
 
 def register_query_optimization_tools(mcp: FastMCP):
 
@@ -101,6 +127,7 @@ def register_query_optimization_tools(mcp: FastMCP):
             ext_check = await pool.execute_readonly(
                 "SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements'",
                 tool_name="lakebase_list_slow_queries",
+                prefer_replica=False,
             )
             if not ext_check:
                 return (
@@ -133,28 +160,46 @@ def register_query_optimization_tools(mcp: FastMCP):
                 WHERE calls >= %s
                     AND mean_exec_time >= %s
                     AND query NOT LIKE '%%pg_stat_statements%%'
+                    AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
                 ORDER BY {sort_col} DESC
                 LIMIT %s""",
                 (params.min_calls, params.min_mean_time_ms, params.limit),
                 tool_name="lakebase_list_slow_queries",
+                prefer_replica=False,
             )
 
             if not rows:
                 return "_No slow queries found matching the criteria._"
 
+            since = await _counters_since("lakebase_list_slow_queries")
+            text_hidden = any(r["query"] == INSUFFICIENT_PRIVILEGE for r in rows)
+            hidden_hint = (
+                "Query text is hidden for statements run by other roles. Grant "
+                "`pg_read_all_stats` to this server's database role to see it."
+            )
+
             if params.response_format == ResponseFormat.JSON:
                 return json.dumps(
-                    {"slow_queries": rows, "sort_by": params.sort_by},
+                    {
+                        "slow_queries": rows,
+                        "sort_by": params.sort_by,
+                        "counters_since": since,
+                        "scope": "primary compute",
+                        "query_text_hidden": text_hidden,
+                    },
                     indent=2,
                     default=str,
                 )
 
             lines = [
                 f"## Slow Queries (sorted by {params.sort_by})\n",
-                f"**{len(rows)} queries found**\n",
+                f"**{len(rows)} queries found** — statistics since {since or 'unknown'} "
+                f"on the primary compute\n",
             ]
+            if text_hidden:
+                lines.append(f"> {hidden_hint}\n")
             for i, r in enumerate(rows, 1):
-                lines.append(f"### {i}. `{r['query']}`\n")
+                lines.append(f"### {i}. `{_one_line(r['query'])}`\n")
                 lines.append(
                     f"| Calls | Total (ms) | Mean (ms) | Min (ms) | Max (ms) "
                     f"| Rows/call | Cache Hit% |"
@@ -203,21 +248,31 @@ def register_query_optimization_tools(mcp: FastMCP):
                 ORDER BY s.idx_scan ASC, pg_relation_size(s.indexrelid) DESC""",
                 (params.schema_name,),
                 tool_name="lakebase_index_usage",
+                prefer_replica=False,
             )
 
             if not rows:
                 return f"_No indexes found in schema '{params.schema_name}'._"
 
+            since = await _counters_since("lakebase_index_usage")
+
             if params.response_format == ResponseFormat.JSON:
                 return json.dumps(
-                    {"schema": params.schema_name, "indexes": rows},
+                    {
+                        "schema": params.schema_name,
+                        "indexes": rows,
+                        "counters_since": since,
+                        "scope": "primary compute (read-replica scans not included)",
+                    },
                     indent=2,
                     default=str,
                 )
 
             lines = [
                 f"## Index Usage: `{params.schema_name}`\n",
-                f"**{len(rows)} indexes** (sorted by scan count, ascending)\n",
+                f"**{len(rows)} indexes** (sorted by scan count, ascending). Scan counts "
+                f"since {since or 'unknown'} on the primary compute; scans served by "
+                f"read replicas are not included.\n",
                 "| Table | Index | Scans | Tuples Read | Size | Unique | Primary |",
                 "| --- | --- | --- | --- | --- | --- | --- |",
             ]
@@ -232,7 +287,12 @@ def register_query_optimization_tools(mcp: FastMCP):
             # Add recommendations
             unused = [r for r in rows if r["scans"] == 0 and not r["is_primary"] and not r["is_unique"]]
             if unused:
-                lines.append(f"\n**{len(unused)} potentially unused indexes** (0 scans, not primary/unique):")
+                lines.append(
+                    f"\n**{len(unused)} indexes with 0 scans since {since or 'the last restart'}** "
+                    f"(not primary/unique). Verify before dropping: counters restart when the "
+                    f"compute restarts or resumes from scale-to-zero, and read-replica scans "
+                    f"are not counted."
+                )
                 for r in unused:
                     lines.append(f"- `{r['index']}` on `{r['table']}` ({r['size']})")
 
@@ -281,20 +341,30 @@ def register_query_optimization_tools(mcp: FastMCP):
                 ORDER BY seq_scan DESC""",
                 (params.schema_name, params.min_seq_scan),
                 tool_name="lakebase_table_scan_stats",
+                prefer_replica=False,
             )
 
             if not rows:
                 return f"_No tables found in schema '{params.schema_name}'._"
 
+            since = await _counters_since("lakebase_table_scan_stats")
+
             if params.response_format == ResponseFormat.JSON:
                 return json.dumps(
-                    {"schema": params.schema_name, "tables": rows},
+                    {
+                        "schema": params.schema_name,
+                        "tables": rows,
+                        "counters_since": since,
+                        "scope": "primary compute (read-replica scans not included)",
+                    },
                     indent=2,
                     default=str,
                 )
 
             lines = [
                 f"## Table Scan Stats: `{params.schema_name}`\n",
+                f"Counters since {since or 'unknown'} on the primary compute; scans "
+                f"served by read replicas are not included.\n",
                 "| Table | Seq Scans | Seq Rows | Idx Scans | Idx Rows | Idx% | Live Rows | Dead Rows |",
                 "| --- | --- | --- | --- | --- | --- | --- | --- |",
             ]

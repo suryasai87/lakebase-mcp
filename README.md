@@ -8,7 +8,7 @@ This server gives AI agents (Claude, GPT, Copilot, etc.) full control over Lakeb
 
 ## Key Capabilities
 
-- **62 tools** across 17 categories — query, schema, projects, branching, compute, migration, sync, synced tables, endpoints, monitoring, observability, quality, feature store, UC governance, Data API, roles, credentials
+- **65 tools** across 18 categories — query, schema, projects, branching, compute, migration, sync, synced tables, endpoints, monitoring, observability, quality, query optimization, feature store, UC governance, Data API, roles, credentials
 - **5 prompt templates** — guided workflows for exploration, migration, sync, autoscaling tuning, and Data API setup
 - **1 session resource** — `memo://insights` for accumulating observations during analysis
 - **Interactive UI dashboard** — 5-page React + FastAPI app with tool explorer, governance matrix, connection wizard, and pricing calculator
@@ -21,7 +21,7 @@ This server gives AI agents (Claude, GPT, Copilot, etc.) full control over Lakeb
 
 ---
 
-## Tool Reference (62 Tools)
+## Tool Reference (65 Tools)
 
 ### Query Tools (3)
 
@@ -121,9 +121,11 @@ This server gives AI agents (Claude, GPT, Copilot, etc.) full control over Lakeb
 
 | Tool | Description |
 |------|-------------|
-| `lakebase_list_slow_queries` | List slowest queries from `pg_stat_statements` ranked by total/mean time, calls, or rows. Shows call count, timing stats, rows per call, and shared buffer cache hit ratio. Requires `pg_stat_statements` extension |
-| `lakebase_index_usage` | Analyze index usage from `pg_stat_user_indexes` to find unused or underused indexes. Shows scan count, tuple reads, size, and flags non-primary/unique indexes with zero scans |
+| `lakebase_list_slow_queries` | List slowest queries in the current database from `pg_stat_statements`, ranked by total/mean time, calls, or rows. Shows call count, timing stats, rows per call, and shared buffer cache hit ratio. Requires the `pg_stat_statements` extension; query text of other roles is shown only if the server's role has `pg_read_all_stats` |
+| `lakebase_index_usage` | Analyze index usage from `pg_stat_user_indexes`. Shows scan count, tuple reads, size, and lists non-primary/unique indexes with zero scans — with the window the counters cover, so they are verified before anyone drops them |
 | `lakebase_table_scan_stats` | Compare sequential vs index scan statistics from `pg_stat_user_tables`. Identifies tables with high seq scans and low index usage that are candidates for new indexes |
+
+Statistics are read from the **primary** compute and are per compute: scans served by read replicas are not included, and counters start again from zero when the compute restarts (including resume from scale-to-zero). Every result states the time its counters start from. `lakebase_slow_operations` (Observability) measures latency inside this MCP server; `lakebase_list_slow_queries` measures it inside Postgres.
 
 ### Feature Store Tools (2)
 
@@ -370,7 +372,7 @@ The server classifies SQL using **sqlglot AST parsing** (not regex) to accuratel
 
 | Profile | Allowed Tool Categories |
 |---------|------------------------|
-| `read_only` | sql_query, schema_read, project_read, branch_read, compute_read, sync_read, synced_tables_read, endpoint_read, data_api_read, role_read, monitoring, quality, feature_read, insight, uc_governance |
+| `read_only` | sql_query, schema_read, project_read, branch_read, compute_read, sync_read, synced_tables_read, endpoint_read, data_api_read, role_read, monitoring, observability, quality, query_optimization, feature_read, insight, uc_governance |
 | `analyst` | Same as read_only |
 | `developer` | read_only + branch_write, compute_write, migration, sync_write, synced_tables_write, endpoint_write, data_api_write, role_write |
 | `admin` | All categories |
@@ -697,7 +699,7 @@ lakebase-mcp/
 │   ├── data_api_client.py   # HTTP client for PostgREST Data API (GET/POST/PATCH/DELETE)
 │   ├── governance/
 │   │   ├── sql_guard.py     # sqlglot-based SQL statement classification (17 types)
-│   │   ├── tool_guard.py    # Per-tool access control (17 categories, 4 profiles)
+│   │   ├── tool_guard.py    # Per-tool access control (27 categories, 4 profiles)
 │   │   └── policy.py        # Unified policy engine (env vars + YAML)
 │   ├── tools/
 │   │   ├── query.py         # 3 tools: read, execute, explain

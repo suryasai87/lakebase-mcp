@@ -1,4 +1,4 @@
-"""Test Tool-Level Access Control — all 62 tools across all 4 profiles.
+"""Test Tool-Level Access Control — all 65 tools across all 4 profiles.
 
 Tests tool categories, profile definitions, ToolAccessPolicy, allow/deny lists,
 category overrides, and individual tool overrides.
@@ -24,10 +24,10 @@ class TestToolCategories:
     """Verify category definitions are complete and correct."""
 
     def test_total_categories(self):
-        assert len(TOOL_CATEGORIES) == 26
+        assert len(TOOL_CATEGORIES) == 27
 
     def test_total_tools(self):
-        assert len(ALL_TOOLS) == 62
+        assert len(ALL_TOOLS) == 65
 
     def test_no_duplicate_tools(self):
         all_tools_flat = [t for tools in TOOL_CATEGORIES.values() for t in tools]
@@ -137,6 +137,13 @@ class TestToolCategories:
             "lakebase_setup_data_api_access",
         }
 
+    def test_query_optimization_category(self):
+        assert set(TOOL_CATEGORIES["query_optimization"]) == {
+            "lakebase_list_slow_queries",
+            "lakebase_index_usage",
+            "lakebase_table_scan_stats",
+        }
+
     def test_monitoring_category(self):
         assert set(TOOL_CATEGORIES["monitoring"]) == {
             "lakebase_replication_status",
@@ -198,7 +205,7 @@ class TestToolProfiles:
             "sql_query", "schema_read", "project_read", "branch_read",
             "compute_read", "sync_read", "synced_tables_read", "endpoint_read",
             "data_api_read", "role_read", "monitoring", "observability",
-            "quality", "feature_read", "insight", "uc_governance",
+            "quality", "query_optimization", "feature_read", "insight", "uc_governance",
         ]
         assert TOOL_PROFILES["read_only"] == expected
 
@@ -212,7 +219,7 @@ class TestToolProfiles:
             "sync_read", "sync_write", "synced_tables_read", "synced_tables_write",
             "endpoint_read", "endpoint_write", "data_api_read", "data_api_write",
             "role_read", "role_write", "monitoring", "observability",
-            "quality", "feature_read", "insight", "uc_governance",
+            "quality", "query_optimization", "feature_read", "insight", "uc_governance",
         ]
         assert TOOL_PROFILES["developer"] == expected
 
@@ -406,6 +413,9 @@ class TestFullToolMatrixReadOnly:
         "lakebase_server_health",
         "lakebase_reset_metrics",
         "lakebase_profile_table",
+        "lakebase_list_slow_queries",
+        "lakebase_index_usage",
+        "lakebase_table_scan_stats",
         "lakebase_lookup_features",
         "lakebase_list_feature_tables",
         "lakebase_append_insight",
@@ -452,7 +462,7 @@ class TestFullToolMatrixReadOnly:
         assert policy.is_tool_allowed(tool) is False, f"{tool} should be DENIED in read_only"
 
     def test_complete_coverage(self, policy):
-        """All 62 tools are covered in either ALLOWED or DENIED."""
+        """All 65 tools are covered in either ALLOWED or DENIED."""
         covered = set(self.ALLOWED + self.DENIED)
         assert covered == set(ALL_TOOLS), f"Missing tools: {set(ALL_TOOLS) - covered}"
 
