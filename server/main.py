@@ -108,6 +108,7 @@ from server.tools.uc_governance import register_uc_governance_tools
 from server.tools.data_api import register_data_api_tools
 from server.tools.roles import register_role_tools
 from server.tools.observability import register_observability_tools
+from server.tools.query_optimization import register_query_optimization_tools
 from server.resources.insights import register_insight_resources
 from server.prompts.templates import register_prompts
 
@@ -127,6 +128,7 @@ register_uc_governance_tools(mcp)       # UC permissions & governance tools
 register_data_api_tools(mcp, governance)    # Data API REST tools
 register_role_tools(mcp, governance)        # Role management & Data API access setup
 register_observability_tools(mcp, governance)  # Performance metrics & server health
+register_query_optimization_tools(mcp)  # Slow query analysis & index usage
 register_insight_resources(mcp)
 register_prompts(mcp)
 

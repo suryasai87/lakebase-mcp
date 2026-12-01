@@ -117,6 +117,14 @@ This server gives AI agents (Claude, GPT, Copilot, etc.) full control over Lakeb
 |------|-------------|
 | `lakebase_profile_table` | Per-column statistics: null%, cardinality, min/max, mean, stddev (numeric), distinct counts. Configurable sample size (100–1M rows) |
 
+### Query Optimization Tools (3)
+
+| Tool | Description |
+|------|-------------|
+| `lakebase_list_slow_queries` | List slowest queries from `pg_stat_statements` ranked by total/mean time, calls, or rows. Shows call count, timing stats, rows per call, and shared buffer cache hit ratio. Requires `pg_stat_statements` extension |
+| `lakebase_index_usage` | Analyze index usage from `pg_stat_user_indexes` to find unused or underused indexes. Shows scan count, tuple reads, size, and flags non-primary/unique indexes with zero scans |
+| `lakebase_table_scan_stats` | Compare sequential vs index scan statistics from `pg_stat_user_tables`. Identifies tables with high seq scans and low index usage that are candidates for new indexes |
+
 ### Feature Store Tools (2)
 
 | Tool | Description |
@@ -689,7 +697,7 @@ lakebase-mcp/
 │   ├── data_api_client.py   # HTTP client for PostgREST Data API (GET/POST/PATCH/DELETE)
 │   ├── governance/
 │   │   ├── sql_guard.py     # sqlglot-based SQL statement classification (17 types)
-│   │   ├── tool_guard.py    # Per-tool access control (16 categories, 4 profiles)
+│   │   ├── tool_guard.py    # Per-tool access control (17 categories, 4 profiles)
 │   │   └── policy.py        # Unified policy engine (env vars + YAML)
 │   ├── tools/
 │   │   ├── query.py         # 3 tools: read, execute, explain
@@ -703,6 +711,7 @@ lakebase-mcp/
 │   │   ├── endpoints.py    # 4 tools: list, create, update, delete endpoints
 │   │   ├── monitoring.py   # 3 tools: replication status, WAL stats, CDC monitor
 │   │   ├── quality.py       # 1 tool: profile table
+│   │   ├── query_optimization.py # 3 tools: slow queries, index usage, table scan stats
 │   │   ├── feature_store.py # 2 tools: lookup, list feature tables
 │   │   ├── uc_governance.py # 4 tools: UC permissions, access check, governance summary, catalog grants
 │   │   ├── data_api.py     # 7 tools: REST CRUD, OpenAPI, configure, status
