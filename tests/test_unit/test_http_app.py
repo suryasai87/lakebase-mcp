@@ -46,3 +46,26 @@ def test_http_app_serves_health_and_mcp():
         names = {t["name"] for t in _payload(tools)["result"]["tools"]}
         registered = {t for ts in TOOL_CATEGORIES.values() for t in ts} - {"lakebase_append_insight"}
         assert registered <= names
+
+
+def test_governance_denial_reaches_the_client(monkeypatch):
+    """A tool denied by the tool profile returns an isError result with the reason."""
+    import importlib
+
+    monkeypatch.setenv("LAKEBASE_TOOL_PROFILE", "read_only")
+    monkeypatch.setenv("LAKEBASE_SQL_PROFILE", "read_only")
+    import server.main as main_module
+    main_module = importlib.reload(main_module)
+    try:
+        with TestClient(main_module.build_http_app()) as client:
+            r = client.post("/mcp", headers=HEADERS, json=_rpc("tools/call", {
+                "name": "lakebase_create_project",
+                "arguments": {"params": {"project_name": "denied-project"}},
+            }))
+            result = _payload(r)["result"]
+            assert result["isError"] is True
+            assert "not permitted" in result["content"][0]["text"]
+    finally:
+        monkeypatch.delenv("LAKEBASE_TOOL_PROFILE")
+        monkeypatch.delenv("LAKEBASE_SQL_PROFILE")
+        importlib.reload(main_module)

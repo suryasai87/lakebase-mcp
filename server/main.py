@@ -8,6 +8,7 @@ import time
 import logging
 from contextlib import asynccontextmanager
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
 from starlette.responses import JSONResponse
 from server.config import config
 from server.db import pool
@@ -183,7 +184,10 @@ def _apply_tool_governance(mcp_instance: FastMCP):
     async def governed_call_tool(name, arguments, context=None, convert_result=False):
         allowed, error_msg = governance.check_tool_access(name)
         if not allowed:
-            return [{"type": "text", "text": f"Error: {error_msg}"}]
+            # Raise rather than return: tools declare an output schema, so a raw
+            # content list fails output validation and the reason never reaches
+            # the client. FastMCP turns ToolError into an isError result.
+            raise ToolError(f"Error: {error_msg}")
         t0 = time.perf_counter()
         success = True
         try:
