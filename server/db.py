@@ -19,6 +19,18 @@ from server.observability import record_span, OperationType
 logger = logging.getLogger(__name__)
 
 
+def _connection_kwargs(credentials=None):
+    """psycopg connection kwargs; a coroutine when OAuth credentials are minted."""
+    base = {"row_factory": dict_row, "autocommit": True}
+    if credentials is None:
+        return base
+
+    async def with_credentials():
+        return {**base, **await credentials.kwargs()}
+
+    return with_credentials
+
+
 class LakebasePool:
     """Manages async connection pool to Lakebase PostgreSQL.
 
@@ -34,15 +46,20 @@ class LakebasePool:
         self._replica_pool: Optional[AsyncConnectionPool] = None
 
     async def initialize(
-        self, conninfo: str, replica_conninfo: str = None
+        self, conninfo: str, replica_conninfo: str = None,
+        credentials=None, replica_credentials=None,
     ):
-        """Initialize primary (and optional replica) connection pools."""
+        """Initialize primary (and optional replica) connection pools.
+
+        credentials / replica_credentials: optional OAuthCredentialProvider;
+        each new connection then logs in with a freshly valid OAuth token.
+        """
         self._primary_pool = AsyncConnectionPool(
             conninfo=conninfo,
             min_size=config.pool_min_size,
             max_size=config.pool_max_size,
             open=False,
-            kwargs={"row_factory": dict_row, "autocommit": True},
+            kwargs=_connection_kwargs(credentials),
             # Autoscaling-critical settings:
             check=AsyncConnectionPool.check_connection,
             max_lifetime=config.pool_max_lifetime,
@@ -58,7 +75,7 @@ class LakebasePool:
                 min_size=1,
                 max_size=config.pool_max_size,
                 open=False,
-                kwargs={"row_factory": dict_row, "autocommit": True},
+                kwargs=_connection_kwargs(replica_credentials),
                 check=AsyncConnectionPool.check_connection,
                 max_lifetime=config.pool_max_lifetime,
                 max_idle=config.pool_max_idle,

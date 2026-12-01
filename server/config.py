@@ -87,6 +87,16 @@ class LakebaseConfig:
         default_factory=lambda: int(os.environ.get("LAKEBASE_REPLICA_PORT", "5432"))
     )
 
+    # Endpoint resource names (projects/<p>/branches/<b>/endpoints/<e>). When set
+    # and LAKEBASE_PG_PASSWORD is not, the server mints OAuth credentials for its
+    # own identity — the app service principal on Databricks Apps.
+    lakebase_endpoint: str = field(
+        default_factory=lambda: os.environ.get("LAKEBASE_ENDPOINT", "")
+    )
+    replica_endpoint: str = field(
+        default_factory=lambda: os.environ.get("LAKEBASE_REPLICA_ENDPOINT", "")
+    )
+
     # Pool lifecycle (handles compute restarts)
     pool_max_lifetime: int = field(
         default_factory=lambda: int(

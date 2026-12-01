@@ -11,6 +11,7 @@ from mcp.server.fastmcp import FastMCP
 from starlette.responses import JSONResponse
 from server.config import config
 from server.db import pool
+from server.credentials import OAuthCredentialProvider
 from server.governance.policy import build_governance_policy
 from server.observability import record_span, OperationType
 
@@ -63,8 +64,21 @@ async def pool_lifespan():
         if config.replica_host:
             replica_conninfo = _build_conninfo(config.replica_host, config.replica_port)
 
+        # Mint OAuth credentials for our own identity unless a password is given.
+        credentials = replica_credentials = None
+        if not os.environ.get("LAKEBASE_PG_PASSWORD"):
+            if config.lakebase_endpoint:
+                credentials = OAuthCredentialProvider(config.lakebase_endpoint)
+            if config.replica_endpoint:
+                replica_credentials = OAuthCredentialProvider(config.replica_endpoint)
+
         try:
-            await pool.initialize(primary_conninfo, replica_conninfo=replica_conninfo)
+            await pool.initialize(
+                primary_conninfo,
+                replica_conninfo=replica_conninfo,
+                credentials=credentials,
+                replica_credentials=replica_credentials,
+            )
             logger.info("Lakebase MCP Server started (autoscaling-aware, pool connected)")
         except Exception as e:
             logger.warning(
