@@ -21,6 +21,12 @@ env:
   # Safety
   - name: LAKEBASE_ALLOW_WRITE
     value: "false"
+  # Governance: read-only tools and SQL. REST-backed tools act as the app's
+  # service principal, so write tools (create/delete project, branch, ...) stay off.
+  - name: LAKEBASE_TOOL_PROFILE
+    value: "read_only"
+  - name: LAKEBASE_SQL_PROFILE
+    value: "read_only"
   - name: LAKEBASE_MAX_ROWS
     value: "1000"
   - name: LAKEBASE_QUERY_TIMEOUT
