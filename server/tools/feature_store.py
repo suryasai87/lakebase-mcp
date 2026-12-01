@@ -11,15 +11,25 @@ from server.utils.errors import handle_error
 class LookupFeaturesInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     feature_table: str = Field(
-        ..., description="Feature table name (schema.table)"
+        ...,
+        description=(
+            "Feature table name (schema.table). Names are quoted identifiers, "
+            "so they must match the stored (case-sensitive) name — usually lowercase."
+        ),
     )
     entity_keys: dict = Field(
         ...,
-        description="Entity key-value pairs for lookup (e.g., {'customer_id': '12345'})",
+        description=(
+            "Entity key-value pairs for lookup (e.g., {'customer_id': '12345'}). "
+            "Keys are exact, case-sensitive column names."
+        ),
     )
     features: Optional[List[str]] = Field(
         default=None,
-        description="Specific feature columns to return. Returns all if None.",
+        description=(
+            "Specific feature column names to return (exact, case-sensitive; "
+            "expressions are not accepted). Returns all if None."
+        ),
     )
 
 

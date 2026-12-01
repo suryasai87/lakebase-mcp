@@ -140,10 +140,13 @@ class LakebasePool:
             # If replica failed, fall back to primary before giving up
             if prefer_replica and self._replica_pool and target_pool is self._replica_pool:
                 logger.warning("Replica unavailable, falling back to primary pool.")
-                conn = await self._acquire_connection(self._primary_pool)
+                target_pool = self._primary_pool
+                conn = await self._acquire_connection(target_pool)
             else:
                 raise
 
+        # Return the connection to the pool that issued it — returning a
+        # primary connection to the replica pool raises ValueError and leaks it.
         try:
             yield conn
         finally:
