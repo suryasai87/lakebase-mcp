@@ -4,6 +4,8 @@ A production-ready [Model Context Protocol (MCP)](https://modelcontextprotocol.i
 
 This server gives AI agents (Claude, GPT, Copilot, etc.) full control over Lakebase databases: querying, schema exploration, compute management, branching, migrations, Delta sync, data quality profiling, feature serving, REST Data API, role management, and end-to-end performance observability — all through a standard MCP interface.
 
+Project status, version history and open items: [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
+
 ---
 
 ## Key Capabilities
